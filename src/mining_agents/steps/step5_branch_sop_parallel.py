@@ -44,6 +44,38 @@ def _safe_id(text: str) -> str:
     return t or "id"
 
 
+def _build_private_knowledge_snippet(context: Dict[str, Any], max_items: int = 3) -> str:
+    if not bool(context.get("private_knowledge_enabled", False)):
+        return ""
+    payload = context.get("private_knowledge") or {}
+    if not isinstance(payload, dict):
+        return ""
+    lines: List[str] = ["## 私域知识补充（可选注入）"]
+    journey_hints = payload.get("journey_hints") or []
+    objections = payload.get("objections") or []
+    canned_hints = payload.get("canned_response_hints") or []
+    if isinstance(journey_hints, list) and journey_hints:
+        lines.append("- 分支线索：")
+        for item in journey_hints[:max_items]:
+            if isinstance(item, dict):
+                lines.append(
+                    f"  - 节点={item.get('main_node', '')}, 分支={item.get('branch_type', '')}, 提示={item.get('hint', '')}"
+                )
+    if isinstance(objections, list) and objections:
+        lines.append("- 异议模式：")
+        for item in objections[:max_items]:
+            if isinstance(item, dict):
+                lines.append(f"  - {item.get('pattern', '')} => {item.get('response_hint', '')}")
+    if isinstance(canned_hints, list) and canned_hints:
+        lines.append("- 话术偏好：")
+        for item in canned_hints[:max_items]:
+            if isinstance(item, dict):
+                lines.append(f"  - 意图={item.get('intent', '')}, 模板={item.get('template', '')}")
+    if len(lines) == 1:
+        return ""
+    return "\n".join(lines)
+
+
 def _load_step2_result(context: Dict[str, Any]) -> Dict[str, Any]:
     output_base_dir = Path(context.get("output_base_dir", Path(context.get("output_dir", "./output")).parent))
     step2_dir = output_base_dir / "step2_objective_alignment_main_sop"
@@ -251,6 +283,7 @@ async def _generate_branch_journey_via_agent(
     node_id: str,
     node_name: str,
     business_desc: str,
+    private_knowledge_snippet: str,
     orchestrator,
 ) -> dict:
     """通过Agent动态生成分支SOP。
@@ -268,6 +301,9 @@ async def _generate_branch_journey_via_agent(
 
 ## 业务描述
 {business_desc}
+
+## 私域知识（可选）
+{private_knowledge_snippet or "无"}
 
 ## 主节点信息
 - node_id: {node_id}
@@ -327,6 +363,7 @@ async def _generate_branch_journey_via_agent(
                 node_id=node_id,
                 node_name=node_name,
                 business_desc=business_desc,
+                private_knowledge_snippet=private_knowledge_snippet,
                 agent=None,
             )
         
@@ -346,6 +383,7 @@ async def _generate_branch_journey_via_agent(
                 node_id=node_id,
                 node_name=node_name,
                 business_desc=business_desc,
+                private_knowledge_snippet=private_knowledge_snippet,
                 agent=agent,
             )
         
@@ -358,6 +396,7 @@ async def _generate_branch_journey_via_agent(
                 node_id=node_id,
                 node_name=node_name,
                 business_desc=business_desc,
+                private_knowledge_snippet=private_knowledge_snippet,
                 agent=agent,
             )
         
@@ -384,6 +423,7 @@ async def _generate_branch_journey_via_agent(
                 node_id=node_id,
                 node_name=node_name,
                 business_desc=business_desc,
+                private_knowledge_snippet=private_knowledge_snippet,
                 agent=agent,
             )
         
@@ -395,6 +435,7 @@ async def _generate_branch_journey_via_agent(
                 node_id=node_id,
                 node_name=node_name,
                 business_desc=business_desc,
+                private_knowledge_snippet=private_knowledge_snippet,
                 agent=agent,
             )
         
@@ -435,6 +476,7 @@ async def _generate_branch_journey_via_agent(
             node_id=node_id,
             node_name=node_name,
             business_desc=business_desc,
+            private_knowledge_snippet=private_knowledge_snippet,
             agent=orchestrator.agents.get("CoordinatorAgent") if orchestrator.agents else None,
         )
 
@@ -445,6 +487,7 @@ async def _generate_branch_journey_via_fallback(
     node_id: str,
     node_name: str,
     business_desc: str,
+    private_knowledge_snippet: str = "",
     agent: Any = None,
 ) -> dict:
     """Fallback模板填空模式：让模型只填写关键字段。"""
@@ -457,6 +500,9 @@ async def _generate_branch_journey_via_fallback(
 
 ## 业务描述
 {business_desc}
+
+## 私域知识（可选）
+{private_knowledge_snippet or "无"}
 
 ## 主节点
 - node_name: {node_name}
@@ -993,6 +1039,7 @@ async def _run_node_task(
     main_journey_name: str,
     node: dict,
     business_desc: str,
+    private_knowledge_snippet: str,
     global_texts: List[str],
     orchestrator,
 ) -> NodeTaskOutput:
@@ -1007,6 +1054,7 @@ async def _run_node_task(
         node_id=node_id,
         node_name=node_name,
         business_desc=business_desc,
+        private_knowledge_snippet=private_knowledge_snippet,
         orchestrator=orchestrator,
     )
     
@@ -1131,6 +1179,7 @@ async def step5_branch_sop_parallel_handler(context: Dict[str, Any], orchestrato
         raise ValueError("Step5 requires main_sop_backbone.main_sop_nodes from Step2")
 
     business_desc = str(context.get("business_desc", ""))
+    private_knowledge_snippet = _build_private_knowledge_snippet(context)
     main_journey_name = _safe_id(str(context.get("agent_id", "")) or "main_journey")
     if main_journey_name == "id":
         main_journey_name = "main_journey"
@@ -1146,6 +1195,7 @@ async def step5_branch_sop_parallel_handler(context: Dict[str, Any], orchestrato
                 main_journey_name=main_journey_name,
                 node=node,
                 business_desc=business_desc,
+                private_knowledge_snippet=private_knowledge_snippet,
                 global_texts=global_texts,
                 orchestrator=orchestrator,
             )
@@ -1226,6 +1276,9 @@ async def step5_branch_sop_parallel_handler(context: Dict[str, Any], orchestrato
             "parallel_limit": max_parallel,
             "skipped_by_model_count": len(skipped_by_model),
             "skipped_by_model": skipped_by_model,
+            "private_knowledge_enabled": bool(context.get("private_knowledge_enabled", False)),
+            "private_knowledge_used": bool(private_knowledge_snippet),
+            "private_knowledge_items_count": int(context.get("private_knowledge_items_count", 0) or 0),
         },
     }
 

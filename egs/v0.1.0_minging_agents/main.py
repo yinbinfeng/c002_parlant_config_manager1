@@ -6,6 +6,9 @@ Main Entry Point
 Usage:
     # From project root directory
     python egs/v0.1.0_minging_agents/main.py --business-desc "Your business description"
+
+    # Optional private knowledge injection (disabled by default)
+    python egs/v0.1.0_minging_agents/main.py --enable-private-data --excel-file "tests/fixtures/private_knowledge.sample.json" --business-desc "Your business description"
     
     # Or use the run scripts
     Windows: egs\\v0.1.0_minging_agents\\scripts\\run_all_steps.bat

@@ -7,13 +7,14 @@ Mining Agents 命令行接口
 import argparse
 import sys
 import asyncio
-from typing import Dict, List
+from typing import Any, Dict, List
 from pathlib import Path
 import os
 from dotenv import load_dotenv
 from .utils.logger import logger, configure_logging
 from .engine import build_core_engine
 from .utils.performance_tracker import get_performance_tracker
+from .utils.private_knowledge_loader import load_private_knowledge
 
 
 def parse_args():
@@ -46,6 +47,11 @@ def parse_args():
         type=str,
         default=None,
         help="私域对话数据 Excel 文件路径（可选）"
+    )
+    parser.add_argument(
+        "--enable-private-data",
+        action="store_true",
+        help="显式启用私域知识注入（可选，默认关闭）",
     )
 
     parser.add_argument(
@@ -168,6 +174,64 @@ async def run_system(args):
         max_parallel=int(args.max_parallel),
         debug_mode=bool(debug_mode),
     )
+
+    def _resolve_private_knowledge_context() -> Dict[str, Any]:
+        sys_cfg = step_manager.config if isinstance(step_manager.config, dict) else {}
+        private_cfg = (sys_cfg.get("private_data") or {}) if isinstance(sys_cfg, dict) else {}
+        enabled = bool(getattr(args, "enable_private_data", False) or private_cfg.get("enabled", False))
+        auto_skip = bool(private_cfg.get("auto_skip_if_missing", True))
+        file_path = (getattr(args, "excel_file", None) or private_cfg.get("excel_file_path") or "").strip()
+        base = {
+            "private_knowledge_enabled": False,
+            "private_knowledge_used": False,
+            "private_knowledge_source": "",
+            "private_knowledge_reason": "disabled",
+            "private_knowledge": None,
+            "private_knowledge_items_count": 0,
+        }
+        if not enabled:
+            return base
+        if not file_path:
+            msg = "private_data enabled but no excel/json file path provided"
+            if auto_skip:
+                logger.warning(msg + ", skip private knowledge injection")
+                base["private_knowledge_reason"] = "enabled_but_no_path_skip"
+                return base
+            raise RuntimeError(msg)
+
+        path_obj = Path(file_path)
+        if not path_obj.exists():
+            msg = f"private knowledge file not found: {path_obj}"
+            if auto_skip:
+                logger.warning(msg + ", skip private knowledge injection")
+                base["private_knowledge_reason"] = "path_not_found_skip"
+                return base
+            raise RuntimeError(msg)
+
+        try:
+            payload = load_private_knowledge(str(path_obj))
+        except Exception as e:
+            msg = f"failed to load private knowledge: {type(e).__name__}: {e}"
+            if auto_skip:
+                logger.warning(msg + ", skip private knowledge injection")
+                base["private_knowledge_reason"] = "load_failed_skip"
+                return base
+            raise RuntimeError(msg) from e
+
+        item_count = 0
+        for k in ("glossary", "objections", "compliance_rules", "journey_hints", "canned_response_hints"):
+            v = payload.get(k, [])
+            if isinstance(v, list):
+                item_count += len(v)
+        logger.info(f"Private knowledge loaded: source={path_obj}, items={item_count}")
+        return {
+            "private_knowledge_enabled": True,
+            "private_knowledge_used": True,
+            "private_knowledge_source": str(path_obj),
+            "private_knowledge_reason": "loaded",
+            "private_knowledge": payload,
+            "private_knowledge_items_count": item_count,
+        }
     
     # 处理 --clean-output：删除输出目录
     if args.clean_output:
@@ -238,6 +302,7 @@ async def run_system(args):
         "force_rerun": args.force_rerun,
         "skip_clarification": args.skip_clarification,
     }
+    context.update(_resolve_private_knowledge_context())
     
     # 运行步骤
     if args.business_desc:

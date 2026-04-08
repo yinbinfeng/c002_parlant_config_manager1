@@ -154,6 +154,36 @@ def _build_business_objectives(business_desc: str, sr: Dict[str, Any] | str) -> 
     }
 
 
+def _build_private_knowledge_snippet(context: Dict[str, Any], max_items: int = 3) -> str:
+    if not bool(context.get("private_knowledge_enabled", False)):
+        return ""
+    payload = context.get("private_knowledge") or {}
+    if not isinstance(payload, dict):
+        return ""
+    lines: List[str] = ["## 私域知识补充（可选注入）"]
+    glossary = payload.get("glossary") or []
+    objections = payload.get("objections") or []
+    compliance = payload.get("compliance_rules") or []
+    if isinstance(glossary, list) and glossary:
+        lines.append("- 术语：")
+        for item in glossary[:max_items]:
+            if isinstance(item, dict):
+                lines.append(f"  - {item.get('term', '')}: {item.get('definition', '')}")
+    if isinstance(objections, list) and objections:
+        lines.append("- 高频异议：")
+        for item in objections[:max_items]:
+            if isinstance(item, dict):
+                lines.append(f"  - {item.get('pattern', '')} => {item.get('response_hint', '')}")
+    if isinstance(compliance, list) and compliance:
+        lines.append("- 私域合规经验：")
+        for item in compliance[:max_items]:
+            if isinstance(item, dict):
+                lines.append(f"  - 必须: {item.get('must', '')}; 禁止: {item.get('forbidden', '')}")
+    if len(lines) == 1:
+        return ""
+    return "\n".join(lines)
+
+
 def _build_main_sop_backbone_fallback(business_desc: str) -> Dict[str, Any]:
     """Fallback模板：当Agent动态生成失败时使用。
     
@@ -280,6 +310,7 @@ async def _generate_main_sop_via_agent(
     business_desc: str,
     deep_research_results: str,
     debate_transcript: str,
+    private_knowledge_snippet: str,
     orchestrator,
     output_dir: Path,
 ) -> Dict[str, Any]:
@@ -305,6 +336,9 @@ async def _generate_main_sop_via_agent(
 
 ## 辩论记录
 {debate_transcript[:2000] if debate_transcript else "无"}
+
+## 私域知识（可选）
+{private_knowledge_snippet or "无"}
 
 ## 输出结构提示
 {_MAIN_SOP_SCHEMA_HINT}
@@ -353,6 +387,7 @@ async def _generate_main_sop_via_agent(
             logger.warning("无法获取MainSOPGenerator agent实例，使用fallback模板填空模式")
             return await _generate_main_sop_via_fallback(
                 business_desc=business_desc,
+                private_knowledge_snippet=private_knowledge_snippet,
                 agent=orchestrator.agents.get("CoordinatorAgent"),
             )
         
@@ -366,18 +401,30 @@ async def _generate_main_sop_via_agent(
         
         if not response:
             logger.warning("Agent call_llm返回空响应，使用fallback模板填空模式")
-            return await _generate_main_sop_via_fallback(business_desc=business_desc, agent=agent)
+            return await _generate_main_sop_via_fallback(
+                business_desc=business_desc,
+                private_knowledge_snippet=private_knowledge_snippet,
+                agent=agent,
+            )
         
         backbone = repair_json(response.strip(), return_objects=True)
         
         if not isinstance(backbone, dict) or "main_sop_nodes" not in backbone:
             logger.warning(f"Agent返回的结果不包含main_sop_nodes，使用fallback模板填空模式")
-            return await _generate_main_sop_via_fallback(business_desc=business_desc, agent=agent)
+            return await _generate_main_sop_via_fallback(
+                business_desc=business_desc,
+                private_knowledge_snippet=private_knowledge_snippet,
+                agent=agent,
+            )
         
         nodes = backbone.get("main_sop_nodes", [])
         if not (5 <= len(nodes) <= 10):
             logger.warning(f"Agent生成的节点数量{len(nodes)}不在5-10范围内，使用fallback模板填空模式")
-            return await _generate_main_sop_via_fallback(business_desc=business_desc, agent=agent)
+            return await _generate_main_sop_via_fallback(
+                business_desc=business_desc,
+                private_knowledge_snippet=private_knowledge_snippet,
+                agent=agent,
+            )
         
         for i, node in enumerate(nodes):
             if not node.get("exit_condition_examples"):
@@ -404,12 +451,14 @@ async def _generate_main_sop_via_agent(
         logger.warning(f"Agent动态生成主SOP失败: {e}，使用fallback模板填空模式")
         return await _generate_main_sop_via_fallback(
             business_desc=business_desc,
+            private_knowledge_snippet=private_knowledge_snippet,
             agent=orchestrator.agents.get("CoordinatorAgent") if orchestrator.agents else None,
         )
 
 
 async def _generate_main_sop_via_fallback(
     business_desc: str,
+    private_knowledge_snippet: str = "",
     agent: Any = None,
 ) -> Dict[str, Any]:
     """Fallback模板填空模式：让模型只填写关键字段。
@@ -429,6 +478,9 @@ async def _generate_main_sop_via_fallback(
 
 ## 业务描述
 {business_desc}
+
+## 私域知识（可选）
+{private_knowledge_snippet or "无"}
 
 ## 任务
 请生成5-8个主SOP节点，每个节点只需要提供：
@@ -563,6 +615,7 @@ async def step2_objective_alignment_main_sop_handler(context: Dict[str, Any], or
     context["output_base_dir"] = str(output_dir.parent)
 
     business_desc = context.get("business_desc", "")
+    private_knowledge_snippet = _build_private_knowledge_snippet(context)
     sr = _load_step1_structured_requirements(context)
     context["structured_requirements"] = sr
 
@@ -642,6 +695,8 @@ async def step2_objective_alignment_main_sop_handler(context: Dict[str, Any], or
                 "3) 主流程阶段划分原则（仅主干，不含分支）；4) 各阶段可判定退出条件。"
                 f" 行业={industry_str}；场景={scenario_str}；业务描述={business_desc_for_query}"
             )
+            if private_knowledge_snippet:
+                research_brief += f" 私域补充={private_knowledge_snippet[:800]}"
             queries = [research_brief]
             
             logger.info(f"Step2 Deep Research: 动态生成描述性查询 (行业={industry_str}, 场景={scenario_str})")
@@ -730,6 +785,7 @@ async def step2_objective_alignment_main_sop_handler(context: Dict[str, Any], or
         business_desc=business_desc,
         deep_research_results=deep_research_results,
         debate_transcript=debate_transcript,
+        private_knowledge_snippet=private_knowledge_snippet,
         orchestrator=orchestrator,
         output_dir=output_dir,
     )
@@ -820,6 +876,9 @@ async def step2_objective_alignment_main_sop_handler(context: Dict[str, Any], or
             "step": 2,
             "frozen": True,
             "main_node_count": len(main_backbone.get("main_sop_nodes", [])),
+            "private_knowledge_enabled": bool(context.get("private_knowledge_enabled", False)),
+            "private_knowledge_used": bool(private_knowledge_snippet),
+            "private_knowledge_items_count": int(context.get("private_knowledge_items_count", 0) or 0),
         },
     }
 

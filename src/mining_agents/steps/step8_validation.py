@@ -430,6 +430,11 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
             conflict_issues=len(conflict_issues),
             backbone_issues=len(backbone_issues),
         )
+        private_enabled = bool(context.get("private_knowledge_enabled", False))
+        private_used = bool(context.get("private_knowledge_used", False))
+        private_source = str(context.get("private_knowledge_source", "") or "")
+        private_reason = str(context.get("private_knowledge_reason", "") or "")
+        private_items = int(context.get("private_knowledge_items_count", 0) or 0)
         gate_cfg = (sys_cfg.get("step8_quality_gate", {}) or {})
         gate_enabled = bool(gate_cfg.get("enabled", False))
         threshold = int(gate_cfg.get("rework_trigger_threshold", 80))
@@ -475,6 +480,13 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
             "",
             "## Main Backbone Checks",
         ] + ([f"- {x}" for x in backbone_issues] if backbone_issues else ["- 无"]) + [
+            "",
+            "## Private Knowledge Injection",
+            f"- enabled: {private_enabled}",
+            f"- used: {private_used}",
+            f"- source: `{private_source}`" if private_source else "- source: 无",
+            f"- reason: {private_reason or 'n/a'}",
+            f"- items_count: {private_items}",
             "",
         ]
 
@@ -537,6 +549,11 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
                 "rework_required": rework_required,
                 "rework_restart_step": rework_restart_step,
                 "max_rework_rounds": max_rework_rounds,
+                "private_knowledge_enabled": private_enabled,
+                "private_knowledge_used": private_used,
+                "private_knowledge_source": private_source,
+                "private_knowledge_reason": private_reason,
+                "private_knowledge_items_count": private_items,
             },
         }
     except Exception as e:
