@@ -1,0 +1,36 @@
+{
+  "version": "2026-04-08",
+  "source": "sample-fixture",
+  "glossary": [
+    {
+      "term": "保单宽限期",
+      "definition": "在约定期限内补缴保费，保障可按条款继续生效。"
+    }
+  ],
+  "objections": [
+    {
+      "pattern": "我现在不需要",
+      "response_hint": "先确认拒绝原因，再提供一次简短价值澄清。"
+    }
+  ],
+  "compliance_rules": [
+    {
+      "must": "先声明来意并确认是否方便沟通",
+      "forbidden": "不得承诺收益或夸大保障范围",
+      "note": "来源于内部质检规范样例"
+    }
+  ],
+  "journey_hints": [
+    {
+      "main_node": "需求诊断",
+      "branch_type": "拒绝异议处理",
+      "hint": "优先处理预算和必要性异议"
+    }
+  ],
+  "canned_response_hints": [
+    {
+      "intent": "拒绝缓和",
+      "template": "理解您的顾虑，我用30秒说明与您当前情况最相关的一点，您再决定是否继续。"
+    }
+  ]
+}

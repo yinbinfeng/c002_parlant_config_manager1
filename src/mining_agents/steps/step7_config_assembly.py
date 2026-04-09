@@ -73,6 +73,37 @@ def _derive_main_journey_name(text: str) -> str:
     return (main_name[:48] or "main_journey")
 
 
+def _normalize_agent_package_slug(raw: str) -> str:
+    """将用户输入规范为 agents/ 下目录可用的 slug（小写、下划线、最长 32）。"""
+    s = (raw or "").strip()
+    if not s:
+        raise ValueError("agent 包目录名不能为空")
+    slug = re.sub(r"[^a-zA-Z0-9]+", "_", s)
+    slug = re.sub(r"_+", "_", slug).strip("_").lower()
+    if not slug:
+        raise ValueError(
+            "无效的 agent 包目录名：请使用英文字母、数字或连字符/下划线（勿仅使用中文或符号）"
+        )
+    slug = slug[:32].rstrip("_")
+    if not slug:
+        raise ValueError("agent 包目录名规范化后为空，请调整")
+    return slug
+
+
+def _resolve_agent_directory_name(context: Dict[str, Any]) -> tuple[str, bool]:
+    """
+    确定 parlant_agent_config/agents/<name>/ 中的 name。
+
+    Returns:
+        (agent_name, from_explicit): from_explicit 表示来自 CLI/context 显式指定。
+    """
+    raw = context.get("agent_package_name")
+    if raw is not None and str(raw).strip():
+        name = _normalize_agent_package_slug(str(raw))
+        return name, True
+    return _derive_agent_id(context.get("business_desc", "")), False
+
+
 def _load_json_file(path: Path) -> tuple[dict | None, str | None]:
     """加载JSON文件"""
     try:
@@ -290,7 +321,11 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
         if not step4_dir.exists():
             raise ValueError(f"Step4输出目录不存在: {step4_dir}")
         
-        agent_name = _derive_agent_id(context.get("business_desc", ""))
+        agent_name, agent_name_explicit = _resolve_agent_directory_name(context)
+        if agent_name_explicit:
+            logger.info(f"Step7: 使用显式指定的 agent 包目录名: {agent_name}")
+        else:
+            logger.info(f"Step7: 使用业务描述推导的 agent 包目录名: {agent_name}")
         main_journey_name = _derive_main_journey_name(context.get("business_desc", ""))
         
         parlant_root = output_base / "parlant_agent_config"
@@ -852,6 +887,8 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
                 "assembled_files_count": len(assembled_files),
                 "integration_issues_count": len(integration_issues),
                 "parlant_root": str(parlant_root),
+                "agent_name": agent_name,
+                "agent_name_explicit": agent_name_explicit,
                 "main_journey_name": main_journey_name,
                 "branch_journey_count": sum(len(v) for v in branch_journey_map.values()),
                 "edge_journey_count": sum(len(v) for v in edge_journey_map.values()),
@@ -865,6 +902,7 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
             "metadata": {
                 "step": 8,
                 "agent_name": agent_name,
+                "agent_name_explicit": agent_name_explicit,
                 "main_journey_name": main_journey_name,
                 "assembled_files_count": len(assembled_files),
                 "integration_issues_count": len(integration_issues),

@@ -26,12 +26,13 @@ class BaseAgent:
     提供统一的大模型调用接口，所有具体 Agent 都应该继承自此类。
     """
     
-    def __init__(self, name: str, orchestrator, **kwargs):
+    def __init__(self, name: str, orchestrator, config_name: Optional[str] = None, **kwargs):
         """初始化 Agent
         
         Args:
             name: Agent 名称
             orchestrator: Agent 编排器
+            config_name: 可选配置名（用于实例名与配置名解耦）
             **kwargs: 其他参数，包含：
                 - model: 模型配置
                 - tools: 工具列表
@@ -45,7 +46,8 @@ class BaseAgent:
         # 加载配置
         from ..utils.config_loader import get_config_loader
         config_loader = get_config_loader()
-        self.config = config_loader.load_agent_config(name)
+        effective_config_name = config_name or name
+        self.config = config_loader.load_agent_config(effective_config_name)
         
         # 从配置获取系统提示词
         # 注意：system_prompt_template 在 agent yaml 中通常是“提示词文本”，而不是“模板文件路径”
@@ -391,6 +393,13 @@ class BaseAgent:
             return f"memory_count={len(msgs)}, last_role={role}, last_content={self._preview_text(content)}"
         except Exception as e:
             return f"memory_snapshot_error={e}"
+
+    def _resolve_model_name(self) -> str:
+        """与 _create_model 一致：支持 model.model_name 与 model.config.model_name。"""
+        nested = self.model_config.get('config', {})
+        if not isinstance(nested, dict):
+            nested = {}
+        return self.model_config.get('model_name') or nested.get('model_name') or 'Qwen/Qwen3.5-27B'
     
     def _create_model(self):
         """创建模型实例（复用方法）
@@ -402,7 +411,7 @@ class BaseAgent:
         if not isinstance(nested_config, dict):
             nested_config = {}
 
-        model_name = self.model_config.get('model_name') or nested_config.get('model_name') or 'Qwen/Qwen3.5-27B'
+        model_name = self._resolve_model_name()
         temperature = self.model_config.get('temperature')
         if temperature is None:
             temperature = nested_config.get('temperature', 0.7)
@@ -507,7 +516,7 @@ class BaseAgent:
         """初始化 Model（基础接口）"""
         try:
             self.model = self._create_model()
-            self.logger.info(f"Model initialized: {self.model_config.get('model_name')}")
+            self.logger.info(f"Model initialized: {self._resolve_model_name()}")
             
         except Exception as e:
             # 使用错误处理器，静默失败

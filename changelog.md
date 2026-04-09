@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-04-09
+
+### CLI `--agent-name` 与 Step7 产物目录名
+- 新增参数 `--agent-name`：显式指定 `output/parlant_agent_config/agents/<name>/`；未传时仍用 `_derive_agent_id(business_desc)`。
+- `step7_config_assembly.py`：`_normalize_agent_package_slug` / `_resolve_agent_directory_name`，元数据与 archive 中记录 `agent_name_explicit`。
+- `README.md` 参数表与示例；`tests/test_step7_agent_package_name.py` 单测。
+
+### 补充 `Model initialized` 日志与真实模型 ID 对齐
+- `base_agent.py`：新增 `_resolve_model_name()`（与 `model.config.model_name` 解析一致），`_init_model` 日志改为输出解析后的模型名，避免 YAML 仅写 `config.model_name` 时误打 `None`。
+
+### 09:38 全链路回归（real，step1–8，max-parallel=2）
+- 按 `auto_mining_refine.md` 当前任务命令复跑：`--skip-clarification --force-rerun`。
+- 结果：失败 0，退出码 0；总耗时约 581.85s；性能报告 `output/performance_report.json`。
+
+## 2026-04-08
+
+### 21:10 修复动态 Agent 实例名配置失配（避免回退到 27B）
+- 问题：`MainSOPGenerator/BranchSOPGenerator/GlossaryGenerator/EdgeCaseGenerator` 等动态实例名按实例名查配置文件，导致 `Config file not found` 后回退默认模型 `Qwen/Qwen3.5-27B`。
+- 修复：
+  - `base_agent.py`：`BaseAgent.__init__` 新增可选参数 `config_name`，配置加载改为 `config_name or name`。
+  - `agent_orchestrator.py`：初始化 Agent 时传入 `config_name=agent_type`，实现“实例名与配置名解耦”。
+- 验证：执行 `--mode mock --start-step 2 --end-step 2 --force-rerun` 回归通过（exit code 0）；新运行日志未再出现上述动态实例的 `Config file not found` 告警。
+
+### 18:10 real模式 step1-8 全链路回归（max-parallel=2）
+- 按 `auto_mining_refine.md` 的当前任务参数完成一次 `real + --force-rerun + --skip-clarification + start-step 1 + end-step 8` 回归。
+- 结果：总步骤 8，完成 8，失败 0，退出码 0；总耗时约 819.76s。
+- 产物确认：各步骤 `result.json`/`performance_stats.json` 正常生成，汇总报告输出到 `output/performance_report.json`。
+- 过程记录：出现 `Qwen/Qwen3.5-397B-A17B-FP8 has no provider supported` 的 ReAct provider 报错，流程按既有 fallback 机制继续并最终跑通。
+
 ## 2026-04-06
 
 ### 23:30 更新设计文档v2

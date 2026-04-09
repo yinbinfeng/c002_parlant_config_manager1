@@ -559,6 +559,7 @@ python egs/v0.1.0_minging_agents/main.py [参数]
 | `--start-step` | int | `1` | 起始步骤（1-8） |
 | `--end-step` | int | `8` | 结束步骤（1-8） |
 | `--business-desc` | str | 必填 | 业务描述文本 |
+| `--agent-name` | str | 未设置 | Step7 输出目录 `parlant_agent_config/agents/<name>/` 的 `<name>`；不传则仍由业务描述启发式推导 |
 | `--skip-clarification` | flag | False | 跳过澄清环节（仍生成问题，但不等待人工确认） |
 | `--force-rerun` | flag | False | 强制重跑，删除指定步骤的输出目录 |
 | `--debug` | bool | False | 调试模式，Step5只扩展2个节点 |
@@ -569,6 +570,9 @@ python egs/v0.1.0_minging_agents/main.py [参数]
 ```bash
 # 完整运行（8步）
 python egs/v0.1.0_minging_agents/main.py --mode real --business-desc "您的业务描述"
+
+# 指定 Parlant 配置包目录名（避免未命中关键词时出现 parlant_agent_<hash>）
+python egs/v0.1.0_minging_agents/main.py --mode real --agent-name lantu_auto_outbound --business-desc "您的业务描述"
 
 # 跳过澄清环节
 python egs/v0.1.0_minging_agents/main.py --mode real --skip-clarification --business-desc "..."
@@ -587,6 +591,8 @@ python egs/v0.1.0_minging_agents/main.py --mode mock --business-desc "..."
 
 # 指定环境变量文件
 python egs/v0.1.0_minging_agents/main.py --mode real --env-file "E:\cursorworkspace\c002_parlant_config_manager1\.env" --business-desc "..."
+python "egs/v0.1.0_minging_agents/main.py" --mode real --agent-name  car  --max-parallel 2 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 8 --business-desc "我是岚途汽车的外呼营销专员，致力于通过线上沟通实现销售转化。我擅长在通话中快速捕捉客户核心需求，精准匹配岚途汽车的优势车型，并提供顾问式的解答服务。我的目标不仅是解决客户疑问，更是通过专业的沟通技巧消除购买阻力，最大化提升营销转化率。"
+
 ```
 
 ### UI 模式

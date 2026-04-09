@@ -124,7 +124,12 @@ class AgentOrchestrator:
         
         # 初始化 Agent
         try:
-            agent = agent_class(name=agent_name, orchestrator=self, **kwargs)
+            agent = agent_class(
+                name=agent_name,
+                orchestrator=self,
+                config_name=agent_type,
+                **kwargs,
+            )
             self.agents[agent_name] = agent
             self.logger.info(f"Agent '{agent_name}' ({agent_type}) initialized successfully")
             return agent

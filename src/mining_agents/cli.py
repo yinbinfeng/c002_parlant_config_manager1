@@ -137,7 +137,17 @@ def parse_args():
         action="store_true",
         help="跳过人工澄清环节，直接执行后续步骤"
     )
-    
+
+    parser.add_argument(
+        "--agent-name",
+        type=str,
+        default=None,
+        help=(
+            "Parlant 配置包在 parlant_agent_config/agents/<name>/ 下的目录名（英文/数字/下划线，"
+            "不传则仍由业务描述启发式推导）"
+        ),
+    )
+
     return parser.parse_args()
 
 
@@ -301,6 +311,7 @@ async def run_system(args):
         "debug_mode": debug_mode,
         "force_rerun": args.force_rerun,
         "skip_clarification": args.skip_clarification,
+        "agent_package_name": getattr(args, "agent_name", None),
     }
     context.update(_resolve_private_knowledge_context())
     
@@ -310,6 +321,8 @@ async def run_system(args):
         logger.info(f"执行业务描述：{desc_preview}")
     else:
         logger.info("未提供业务描述，将在需求澄清步骤中生成")
+    if getattr(args, "agent_name", None):
+        logger.info(f"已指定 agent 配置包目录名（Step7）：{args.agent_name}")
     logger.info(f"执行步骤：{args.start_step} -> {args.end_step}")
     logger.info("")
     
