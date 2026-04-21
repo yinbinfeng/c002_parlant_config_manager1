@@ -1,0 +1,160 @@
+{
+  "sop_id": "main_journey__branch_node_005_id_sop_001",
+  "sop_type": "branch",
+  "parent_sop_id": "main_sop_backbone_v2",
+  "parent_state_id": "node_005",
+  "sop_title": "转化意向探询与引导分支流程",
+  "sop_description": "挂载于主干节点[转化意向探询与引导]的二级分支流程（Step5 Agent动态生成）",
+  "trigger_conditions": [
+    {
+      "trigger": "用户在[转化意向探询与引导]节点提出特定需求或问题，需要分支处理",
+      "trigger_examples": [
+        "用户表达特殊需求",
+        "用户提出问题",
+        "用户需要额外帮助"
+      ]
+    }
+  ],
+  "timeout": 900,
+  "sop_states": [
+    {
+      "state_name": "branch_state_000",
+      "instruction": "发起转化意向探询，询问客户是否愿意继续了解保障内容或续保优惠",
+      "condition": "客户表现出兴趣或提出疑问",
+      "condition_examples": [
+        "客户说：有什么优惠？",
+        "客户问：现在续保有什么不同？"
+      ],
+      "state_id": "branch_state_000",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_001",
+          "condition": "客户表现出兴趣或提出疑问"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_001",
+      "instruction": "识别客户拒绝信号，判断是否进入挽留流程",
+      "condition": "客户明确表示不感兴趣或有挂断倾向",
+      "condition_examples": [
+        "客户说：我不打算续了",
+        "客户语气冷淡并催促结束通话"
+      ],
+      "state_id": "branch_state_001",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_002",
+          "condition": "客户明确表示不感兴趣或有挂断倾向"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_002",
+      "instruction": "执行合规挽留话术，强调保障延续的重要性及退保风险提示",
+      "condition": "客户态度缓和或表示愿意继续倾听",
+      "condition_examples": [
+        "客户说：那你简单说一下",
+        "客户未挂断并保持沉默"
+      ],
+      "state_id": "branch_state_002",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_003",
+          "condition": "客户态度缓和或表示愿意继续倾听"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_003",
+      "instruction": "处理客户核心异议，如价格敏感、保障理解不足等问题",
+      "condition": "客户异议被部分化解或表现出考虑意愿",
+      "condition_examples": [
+        "客户说：太贵了",
+        "客户表示：之前没听懂这个保障"
+      ],
+      "state_id": "branch_state_003",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_004",
+          "condition": "客户异议被部分化解或表现出考虑意愿"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_004",
+      "instruction": "重新聚焦价值主张，结合客户需求匹配保障亮点",
+      "condition": "客户主动提问或表达认同",
+      "condition_examples": [
+        "客户问：那能保多久？",
+        "客户说：这倒是有用"
+      ],
+      "state_id": "branch_state_004",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_005",
+          "condition": "客户主动提问或表达认同"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_005",
+      "instruction": "确认客户意向，判断是否可推进至下一步转化动作",
+      "condition": "客户明确表示同意或需进一步考虑",
+      "condition_examples": [
+        "客户说：我可以续",
+        "客户表示：我再想想"
+      ],
+      "state_id": "branch_state_005",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_006",
+          "condition": "客户明确表示同意或需进一步考虑"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_006",
+      "instruction": "根据客户反馈选择闭环路径：成功则回归主干，失败则启动温和退出",
+      "condition": "完成意向确认与响应",
+      "condition_examples": [
+        "客户同意后续操作",
+        "客户坚持拒绝且无挽回空间"
+      ],
+      "state_id": "branch_state_006",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_007",
+          "condition": "完成意向确认与响应"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_007",
+      "instruction": "总结沟通要点，礼貌结束对话或转接人工服务",
+      "condition": "",
+      "condition_examples": [],
+      "state_id": "branch_state_007",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "is_end_state": true,
+      "return_to_parent": true,
+      "transitions": []
+    }
+  ],
+  "fallback_source": null
+}

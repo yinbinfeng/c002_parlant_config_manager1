@@ -1,0 +1,39 @@
+{
+  "sop_id": "edge_node_002_user_complaint_002",
+  "sop_type": "edge",
+  "parent_sop_id": "main_sop_backbone_v2",
+  "sop_title": "流失倾向识别-用户表达对服务或产品的不满，有投诉倾向",
+  "sop_description": "单节点边缘场景 Journey：用户表达对服务或产品的不满，有投诉倾向（用于生成局部 guideline 补丁）",
+  "is_edge_case": true,
+  "priority": 1,
+  "trigger_conditions": [
+    {
+      "trigger": "在[流失倾向识别]节点检测到用户表达对服务或产品的不满，有投诉倾向",
+      "trigger_examples": [
+        "用户说：我要投诉你们的电话骚扰",
+        "用户说：你们之前承诺的和现在不一样",
+        "用户语气激动并提高音量"
+      ]
+    }
+  ],
+  "sop_states": [
+    {
+      "state_id": "edge_node_002_user_complaint_002_state_000",
+      "state_name": "边缘场景处理",
+      "state_type": "chat",
+      "instruction": "1.识别用户不满（用户表达对服务或产品的不满，有投诉倾向）；2.真诚道歉并倾听；3.提供解决方案或升级渠道；4.确认用户满意度后回归",
+      "exit_condition": "用户已确认下一步选择，或用户情绪已平复并表示可以继续",
+      "exit_condition_examples": [
+        "用户说：好的，我选第一个",
+        "用户说：没问题了，继续吧",
+        "用户确认理解并同意继续"
+      ],
+      "is_end_state": true,
+      "return_to_parent": true,
+      "transitions": []
+    }
+  ],
+  "fallback_source": null,
+  "fallback_warning": null,
+  "parent_state_id": "node_002"
+}

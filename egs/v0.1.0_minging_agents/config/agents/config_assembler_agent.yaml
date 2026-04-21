@@ -1,4 +1,4 @@
-# Config Assembler Agent Configuration
+﻿# Config Assembler Agent Configuration
 # 负责组装最终的 Parlant Agent 配置文件
 # yaml-language-server: $schema=https://json-schema.org/draft/2020-12/schema
 
@@ -11,7 +11,7 @@ model:
   react_max_rounds: 1
   use_react: false
   config:
-    model_name: Qwen/Qwen3.5-27B
+    model_name: qwen.qwen3-235b-a22b-2507-v1:0
     temperature: 0.7
     max_tokens: 4096
   enable_thinking: false
@@ -88,6 +88,9 @@ task_prompts:
   assemble_config: |
     ## 业务描述
     {business_desc}
+
+    ## 具体业务场景（若已指定，组装时须保持 journey/规则与该场景一致）
+    {business_scenario}
     
     ## 所有阶段的产出物
     ## （包含：需求澄清问题、结构化需求规格、多维度分析报告、原子化任务列表、工作流配置、全局规则配置等）

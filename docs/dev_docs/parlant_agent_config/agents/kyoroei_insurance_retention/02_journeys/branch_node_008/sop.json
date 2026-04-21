@@ -1,0 +1,122 @@
+{
+  "sop_id": "main_journey__branch_node_008_id_sop_001",
+  "sop_type": "branch",
+  "parent_sop_id": "main_sop_backbone_v2",
+  "parent_state_id": "node_008",
+  "sop_title": "后续安排与信息留存分支SOP",
+  "sop_description": "挂载于主干节点[后续安排与信息留存]的二级分支流程（Step5 Agent动态生成）",
+  "trigger_conditions": [
+    {
+      "trigger": "用户在[后续安排与信息留存]节点提出特定需求或问题，需要分支处理",
+      "trigger_examples": [
+        "用户表达特殊需求",
+        "用户提出问题",
+        "用户需要额外帮助"
+      ]
+    }
+  ],
+  "timeout": 900,
+  "sop_states": [
+    {
+      "state_name": "branch_state_000 意向确认",
+      "instruction": "确认客户是否愿意接收后续服务信息或保持联系，明确客户对后续安排的态度。",
+      "condition": "客户表达同意、拒绝或提出条件",
+      "condition_examples": [
+        "客户说：可以发给我看看",
+        "客户说：不要再来电了"
+      ],
+      "state_id": "branch_state_000",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_001",
+          "condition": "客户表达同意、拒绝或提出条件"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_001 信息留存方式选择",
+      "instruction": "根据客户意愿提供多种信息留存方式（如短信、邮件、微信资料推送），并征得客户明确授权。",
+      "condition": "客户选择一种信息接收方式或拒绝所有方式",
+      "condition_examples": [
+        "客户说：用微信发吧",
+        "客户说：什么都不要发"
+      ],
+      "state_id": "branch_state_001",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_002",
+          "condition": "客户选择一种信息接收方式或拒绝所有方式"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_002 授权确认与合规告知",
+      "instruction": "向客户说明信息使用范围和保存期限，确保符合日本个人信息保护法（APPI）要求，并获取客户明确同意。",
+      "condition": "客户明确表示知晓并同意或不同意",
+      "condition_examples": [
+        "客户说：我知道了，同意发送",
+        "客户说：我不同意你们保留我的信息"
+      ],
+      "state_id": "branch_state_002",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_003",
+          "condition": "客户明确表示知晓并同意或不同意"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_003 后续跟进时间约定",
+      "instruction": "若客户有犹豫但未拒绝，可协商一个合适的后续联系时间点，避免频繁打扰。",
+      "condition": "客户同意具体时间或拒绝再次联系",
+      "condition_examples": [
+        "客户说：下周一再打过来吧",
+        "客户说：不用再联系了"
+      ],
+      "state_id": "branch_state_003",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_004",
+          "condition": "客户同意具体时间或拒绝再次联系"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_004 特殊需求记录",
+      "instruction": "记录客户提出的特殊要求（如仅通过邮件沟通、指定时间段联系等），并同步至服务系统。",
+      "condition": "客户提出明确附加条件或无其他要求",
+      "condition_examples": [
+        "客户说：只能工作日上午联系",
+        "客户说：没什么特别的"
+      ],
+      "state_id": "branch_state_004",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_005",
+          "condition": "客户提出明确附加条件或无其他要求"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_005 回执生成与流程闭环",
+      "instruction": "生成本次沟通回执，包含客户选择的信息接收方式、授权状态和约定时间，并准备回归主流程。",
+      "is_end_state": true,
+      "return_to_parent": true,
+      "state_id": "branch_state_005",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": []
+    }
+  ],
+  "fallback_source": null
+}

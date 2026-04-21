@@ -1,0 +1,122 @@
+{
+  "sop_id": "main_journey__branch_node_004_id_sop_001",
+  "sop_type": "branch",
+  "parent_sop_id": "main_sop_backbone_v2",
+  "parent_state_id": "node_004",
+  "sop_title": "保障价值重申与需求匹配分支SOP",
+  "sop_description": "挂载于主干节点[保障价值重申与需求匹配]的二级分支流程（Step5 Agent动态生成）",
+  "trigger_conditions": [
+    {
+      "trigger": "用户在[保障价值重申与需求匹配]节点提出特定需求或问题，需要分支处理",
+      "trigger_examples": [
+        "用户表达特殊需求",
+        "用户提出问题",
+        "用户需要额外帮助"
+      ]
+    }
+  ],
+  "timeout": 900,
+  "sop_states": [
+    {
+      "state_name": "branch_state_005",
+      "instruction": "启动保障价值重申流程，基于客户画像简要强调当前保单的核心保障价值与潜在风险缺口",
+      "condition": "用户表现出倾听意愿或提出初步疑问",
+      "condition_examples": [
+        "用户保持沉默并听讲",
+        "用户说：你说的重点是什么"
+      ],
+      "state_id": "branch_state_000",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_001",
+          "condition": "用户表现出倾听意愿或提出初步疑问"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_006",
+      "instruction": "进行个性化需求匹配，结合客户年龄、家庭结构或历史理赔记录等信息，说明保障与实际生活场景的相关性",
+      "condition": "用户表示认同或进一步询问细节",
+      "condition_examples": [
+        "用户说：这倒是跟我情况有关",
+        "用户问：这个保障具体怎么用"
+      ],
+      "state_id": "branch_state_001",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_002",
+          "condition": "用户表示认同或进一步询问细节"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_007",
+      "instruction": "识别并响应用户的隐性或显性异议，如价格敏感、对必要性存疑等，提供合规解释但不施压",
+      "condition": "用户表达顾虑被缓解或明确拒绝继续沟通",
+      "condition_examples": [
+        "用户说：费用是不是太高了",
+        "用户回应：我再想想看"
+      ],
+      "state_id": "branch_state_002",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_003",
+          "condition": "用户表达顾虑被缓解或明确拒绝继续沟通"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_008",
+      "instruction": "引导决策：在价值传递后，温和试探用户意向，判断是否可推进至缴费续保环节",
+      "condition": "用户表现出续保倾向或要求暂停讨论",
+      "condition_examples": [
+        "用户说：那接下来怎么做",
+        "用户说：今天先到这里吧"
+      ],
+      "state_id": "branch_state_003",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_004",
+          "condition": "用户表现出续保倾向或要求暂停讨论"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_009",
+      "instruction": "回归主干流程：若用户同意继续，则总结关键点并移交至后续转化节点；若拒绝，则执行合规结束话术并记录意图",
+      "condition": "完成用户意向确认并决定下一步路径",
+      "condition_examples": [
+        "用户说：帮我办续保",
+        "用户说：不续了，谢谢"
+      ],
+      "state_id": "branch_state_004",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_005",
+          "condition": "完成用户意向确认并决定下一步路径"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_010",
+      "instruction": "更新客户状态与交互日志，标记留存结果（保留/流失），同步至CRM系统以支持后续服务策略",
+      "is_end_state": true,
+      "state_id": "branch_state_005",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "return_to_parent": true,
+      "transitions": []
+    }
+  ],
+  "fallback_source": null
+}

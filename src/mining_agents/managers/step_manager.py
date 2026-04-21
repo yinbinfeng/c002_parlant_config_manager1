@@ -34,14 +34,25 @@ class StepManager:
         self.logger = logger
         self.performance_tracker = get_performance_tracker()
         
-        # 从配置中获取输出目录
+        # 输出目录优先级：
+        # 1) 运行时参数 output_base_dir（如 CLI --output-dir）
+        # 2) 配置文件 output_base_dir
+        # 说明：这样可避免调试/实验时被配置文件目录覆盖。
         config = self._load_config()
-        config_output_dir = config.get("output_base_dir", output_base_dir)
+        runtime_output_dir = str(output_base_dir or "").strip()
+        runtime_output_supplied = bool(runtime_output_dir)
+        config_output_dir = runtime_output_dir or str(config.get("output_base_dir", "")).strip()
+        if not config_output_dir:
+            config_output_dir = "./output"
         
         # 处理相对路径
         if not Path(config_output_dir).is_absolute():
-            # 如果是相对路径，相对于配置文件所在目录
-            config_output_dir = self.config_path.parent.parent / config_output_dir
+            if runtime_output_supplied:
+                # CLI 传入相对路径时，以当前工作目录为基准
+                config_output_dir = Path.cwd() / config_output_dir
+            else:
+                # 配置文件中的相对路径，仍相对于配置文件目录解析
+                config_output_dir = self.config_path.parent.parent / config_output_dir
         
         self.output_base_dir = Path(config_output_dir).resolve()
         
@@ -78,11 +89,12 @@ class StepManager:
     def get_step_output_dir(self, step_num: int) -> Path:
         """获取步骤输出目录"""
         # v2（9 步法）步骤目录名称映射（用于落盘与断点续跑）
-        # 说明：目录名是"工程化落盘契约"的一部分，尽量保持稳定。
-        # Step 7 为新增步骤：提取 canned responses 和 observations
+        # 新语义：
+        # - Step1: 主SOP生成与冻结
+        # - Step2: 澄清问题生成与人工确认
         step_dir_map = {
-            1: "step1_requirement_clarification",
-            2: "step2_objective_alignment_main_sop",
+            1: "step1_objective_alignment_main_sop",
+            2: "step2_requirement_clarification",
             3: "step3_global_rules_and_glossary",
             4: "step4_user_profile",
             5: "step5_branch_sop_parallel",
@@ -330,6 +342,9 @@ class StepManager:
         # 确保上下文存在
         if context is None:
             context = {}
+        # 记录本次管道的入口步骤（例如 API question-confirm 从 3 起跑），供返工回跳时钳制，
+        # 避免 metadata 要求回到 Step1 时再次执行 Step1/2（交互/无 stdin 场景会挂死或极慢）。
+        context["_pipeline_entry_step"] = int(start_step or 1)
         
         # 依次执行每个步骤（迁移期：仅在明确需要并发的步骤才并发）
         step_num = start_step
@@ -366,15 +381,24 @@ class StepManager:
                 # 直接更新上下文，将步骤结果的所有键值对添加到上下文中
                 context.update(result)
 
-                # 质量门控返工（可选）：Step5/Step8 可触发回跳返工
+                # 质量门控返工（可选）：支持任意步骤通过 metadata 触发回跳返工
                 metadata = result.get("metadata", {}) or {}
-                if (
-                    step_num in (5, 9)
-                    and metadata.get("rework_required")
-                ):
-                    restart_step = int(metadata.get("rework_restart_step", 3))
+                if metadata.get("rework_required"):
+                    # 默认回跳策略：
+                    # - Step5: 回到 Step3
+                    # - Step8: 回到 Step5
+                    # - Step9: 回到 Step1
+                    default_restart_map = {5: 3, 8: 5, 9: 1}
+                    restart_step = int(metadata.get("rework_restart_step", default_restart_map.get(step_num, 1)))
+                    pipeline_entry = int(context.get("_pipeline_entry_step") or 1)
+                    if restart_step < pipeline_entry:
+                        self.logger.warning(
+                            f"Rework restart step {restart_step} is before pipeline entry {pipeline_entry}; "
+                            f"clamping to {pipeline_entry} to avoid re-running earlier pipeline stages."
+                        )
+                        restart_step = pipeline_entry
                     rework_counts = context.setdefault("rework_counts", {})
-                    key = "step5" if step_num == 5 else "step9"
+                    key = f"step{step_num}"
                     current = int(rework_counts.get(key, 0)) + 1
                     rework_counts[key] = current
                     max_rounds = int(metadata.get("max_rework_rounds", 2))

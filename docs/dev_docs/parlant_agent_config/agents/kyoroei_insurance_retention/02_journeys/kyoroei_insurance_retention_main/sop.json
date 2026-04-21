@@ -1,0 +1,196 @@
+{
+  "sop_id": "main_sop_backbone_v2",
+  "sop_type": "main",
+  "sop_title": "kyoroei_insurance_retention_main 主流程",
+  "sop_description": "主SOP主干流程，包含分支和边缘场景链接",
+  "sop_states": [
+    {
+      "state_id": "node_001",
+      "state_name": "身份核验与服务声明",
+      "state_type": "chat",
+      "instruction": "确认客户身份信息（如保单号、姓名），并清晰说明本次外呼目的为续保服务提醒，告知客户有权拒绝沟通并可随时终止对话。",
+      "exit_condition": "客户身份验证通过且已知会服务目的，或客户明确拒绝继续沟通",
+      "transitions": [
+        {
+          "target_state_id": "node_002",
+          "condition": "正常流程推进"
+        }
+      ],
+      "child_journeys": [
+        {
+          "journey_type": "branch",
+          "journey_name": "branch_node_001",
+          "trigger": "在[身份核验与服务声明]节点触发分支场景"
+        },
+        {
+          "journey_type": "edge",
+          "journey_name": "edge_node_001_user_refusal_to_verify_001",
+          "trigger": "在[身份核验与服务声明]节点触发边缘场景"
+        },
+        {
+          "journey_type": "edge",
+          "journey_name": "edge_node_001_system_verification_failure_002",
+          "trigger": "在[身份核验与服务声明]节点触发边缘场景"
+        },
+        {
+          "journey_type": "edge",
+          "journey_name": "edge_node_001_customer_emotional_reaction_003",
+          "trigger": "在[身份核验与服务声明]节点触发边缘场景"
+        }
+      ]
+    },
+    {
+      "state_id": "node_002",
+      "state_name": "流失倾向识别",
+      "state_type": "chat",
+      "instruction": "通过语音语义实时分析客户语言内容、语气节奏及关键词，判断是否存在退保或不续保倾向，作为是否启动挽留流程的依据。",
+      "exit_condition": "检测到明确拒绝信号或情绪抗拒信号，或确认客户无流失倾向",
+      "transitions": [
+        {
+          "target_state_id": "node_003",
+          "condition": "正常流程推进"
+        }
+      ],
+      "child_journeys": [
+        {
+          "journey_type": "branch",
+          "journey_name": "branch_node_002",
+          "trigger": "在[流失倾向识别]节点触发分支场景"
+        },
+        {
+          "journey_type": "edge",
+          "journey_name": "edge_node_002_user_hesitation_001",
+          "trigger": "在[流失倾向识别]节点触发边缘场景"
+        },
+        {
+          "journey_type": "edge",
+          "journey_name": "edge_node_002_user_complaint_002",
+          "trigger": "在[流失倾向识别]节点触发边缘场景"
+        },
+        {
+          "journey_type": "edge",
+          "journey_name": "edge_node_002_price_sensitivity_003",
+          "trigger": "在[流失倾向识别]节点触发边缘场景"
+        }
+      ]
+    },
+    {
+      "state_id": "node_003",
+      "state_name": "合规挽留响应",
+      "state_type": "chat",
+      "instruction": "在识别到流失倾向后，立即触发合规挽留机制，使用预设话术重申客户已有权益，强调保障延续的重要性，并避免任何形式的误导或施压行为。",
+      "exit_condition": "完成一次合规挽留陈述后获得客户继续倾听反馈，或客户再次明确拒绝",
+      "transitions": [
+        {
+          "target_state_id": "node_004",
+          "condition": "正常流程推进"
+        }
+      ],
+      "child_journeys": [
+        {
+          "journey_type": "branch",
+          "journey_name": "branch_node_003",
+          "trigger": "在[合规挽留响应]节点触发分支场景"
+        }
+      ]
+    },
+    {
+      "state_id": "node_004",
+      "state_name": "保障价值重申与需求匹配",
+      "state_type": "chat",
+      "instruction": "基于客户当前保单数据，客观说明保障范围、已缴费用、解约损失及未来风险敞口，结合客户可能的生活场景说明持续投保的价值。",
+      "exit_condition": "完成保障价值说明并获得客户进一步互动意愿，或客户无兴趣继续交流",
+      "transitions": [
+        {
+          "target_state_id": "node_005",
+          "condition": "正常流程推进"
+        }
+      ],
+      "child_journeys": [
+        {
+          "journey_type": "branch",
+          "journey_name": "branch_node_004",
+          "trigger": "在[保障价值重申与需求匹配]节点触发分支场景"
+        }
+      ]
+    },
+    {
+      "state_id": "node_005",
+      "state_name": "转化意向探询与引导",
+      "state_type": "chat",
+      "instruction": "在客户表现出继续倾听意愿的前提下，试探其对保留保单的态度，引导其做出续保决定，并介绍后续操作方式。",
+      "exit_condition": "客户表达出明确续保意向或仍持保留态度",
+      "transitions": [
+        {
+          "target_state_id": "node_006",
+          "condition": "正常流程推进"
+        }
+      ],
+      "child_journeys": [
+        {
+          "journey_type": "branch",
+          "journey_name": "branch_node_005",
+          "trigger": "在[转化意向探询与引导]节点触发分支场景"
+        }
+      ]
+    },
+    {
+      "state_id": "node_006",
+      "state_name": "人工介入与投诉预警处理",
+      "state_type": "chat",
+      "instruction": "当客户提出投诉、要求主管介入、表达强烈不满或系统判定为高风险对话时，立即停止自动化流程，转接至人工客服坐席。",
+      "exit_condition": "成功转接至人工坐席或客户在转接前挂断",
+      "transitions": [
+        {
+          "target_state_id": "node_007",
+          "condition": "正常流程推进"
+        }
+      ],
+      "child_journeys": [
+        {
+          "journey_type": "branch",
+          "journey_name": "branch_node_006",
+          "trigger": "在[人工介入与投诉预警处理]节点触发分支场景"
+        }
+      ]
+    },
+    {
+      "state_id": "node_007",
+      "state_name": "决策结果确认与流程闭环",
+      "state_type": "chat",
+      "instruction": "根据客户最终态度确认其续保决策状态，记录交互结果，若同意续保则引导完成支付或确认手续。",
+      "exit_condition": "客户明确确认续保或确定放弃续保，服务流程可正式结束",
+      "transitions": [
+        {
+          "target_state_id": "node_008",
+          "condition": "正常流程推进"
+        }
+      ],
+      "child_journeys": [
+        {
+          "journey_type": "branch",
+          "journey_name": "branch_node_007",
+          "trigger": "在[决策结果确认与流程闭环]节点触发分支场景"
+        }
+      ]
+    },
+    {
+      "state_id": "node_008",
+      "state_name": "后续安排与信息留存",
+      "state_type": "chat",
+      "instruction": "无论结果如何，均向客户致谢，并说明后续可能的服务触达方式（如邮件提醒），同时确保所有对话记录合规存档。",
+      "exit_condition": "完成致谢与信息留存动作，无客户进一步交互请求",
+      "transitions": [],
+      "child_journeys": [
+        {
+          "journey_type": "branch",
+          "journey_name": "branch_node_008",
+          "trigger": "在[后续安排与信息留存]节点触发分支场景"
+        }
+      ],
+      "is_end_state": true
+    }
+  ],
+  "frozen": true,
+  "frozen_at": "2026-04-11T17:31:14.593644"
+}

@@ -23,6 +23,9 @@ import re
 from json_repair import repair_json
 
 from ..utils.logger import logger
+from ..utils.language_utils import build_language_instruction
+from ..utils.business_context import scenario_block_markdown
+from ..utils.guideline_quality import filter_vague_guidelines
 
 
 def _norm_text(s: str) -> str:
@@ -76,6 +79,40 @@ def _build_private_knowledge_snippet(context: Dict[str, Any], max_items: int = 3
     return "\n".join(lines)
 
 
+def _build_user_profile_snippet(context: Dict[str, Any], max_items: int = 2) -> str:
+    """读取 Step4 用户画像，提炼为 Step5 分支生成的上下文提示。"""
+    output_base_dir = Path(context.get("output_base_dir", Path(context.get("output_dir", "./output")).parent))
+    profile_file = output_base_dir / "step4_user_profile" / "agent_user_profiles.json"
+    if not profile_file.exists():
+        return ""
+    try:
+        data = repair_json(profile_file.read_text(encoding="utf-8"), return_objects=True) or {}
+    except Exception:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    segments = _ensure_list(data.get("user_segments"))
+    personas = _ensure_list(data.get("personas"))
+    lines: List[str] = ["## 用户画像补充（来自 Step4）"]
+    if segments:
+        lines.append("- 用户分群：")
+        for seg in segments[:max_items]:
+            if not isinstance(seg, dict):
+                continue
+            lines.append(
+                f"  - {seg.get('segment_name', '')}: {seg.get('description', '')}"
+            )
+    if personas:
+        lines.append("- 典型画像：")
+        for p in personas[:max_items]:
+            if not isinstance(p, dict):
+                continue
+            lines.append(
+                f"  - {p.get('persona_name', '')}: 目标={p.get('goals', '')}; 痛点={p.get('pain_points', '')}"
+            )
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
 def _load_step2_result(context: Dict[str, Any]) -> Dict[str, Any]:
     output_base_dir = Path(context.get("output_base_dir", Path(context.get("output_dir", "./output")).parent))
     step2_dir = output_base_dir / "step2_objective_alignment_main_sop"
@@ -109,6 +146,27 @@ def _load_global_guidelines(step3_dir: Path) -> Tuple[List[dict], List[str]]:
     return [g for g in gl if isinstance(g, dict)], texts
 
 
+def _load_existing_glossary_names(step3_dir: Path) -> List[str]:
+    """读取 Step3 主术语库中的术语名，用于 Step5 分支术语防重。"""
+    file = step3_dir / "step3_glossary_master.json"
+    if not file.exists():
+        return []
+    try:
+        data = repair_json(file.read_text(encoding="utf-8"), return_objects=True) or {}
+    except Exception:
+        return []
+    terms = _ensure_list(data.get("terms"))
+    names: List[str] = []
+    for t in terms:
+        if not isinstance(t, dict):
+            continue
+        n = str(t.get("name", "")).strip()
+        if n:
+            names.append(n)
+    # 保序去重
+    return list(dict.fromkeys(names))
+
+
 def _heuristic_dedupe_local_guidelines(local: List[dict], global_texts: List[str]) -> List[dict]:
     """启发式去重：若 local 的 condition 或 action 与全局完全相同（规范化后），则剔除。"""
     if not global_texts:
@@ -140,6 +198,7 @@ class NodeTaskOutput:
     observations_file: Path
     skipped_by_model: bool = False
     skip_reason: str = ""
+    removed_vague_guidelines_count: int = 0
 
 
 def _build_branch_journey_fallback(
@@ -147,6 +206,9 @@ def _build_branch_journey_fallback(
     main_journey_name: str,
     node_id: str,
     node_name: str,
+    node_key_info: str = "",
+    node_exit_condition: str = "",
+    user_profile_snippet: str = "",
     business_desc: str,
 ) -> dict:
     """Fallback模板：当Agent动态生成失败时使用。
@@ -159,7 +221,10 @@ def _build_branch_journey_fallback(
             "state_id": "branch_state_000",
             "state_name": "分支接管",
             "state_type": "chat",
-            "instruction": f"当主干节点[{node_name}]出现偏离/阻塞/特殊需求时，接管并明确分支目的，保持合规与简洁。",
+            "instruction": (
+                f"当主干节点[{node_name}]出现偏离/阻塞/特殊需求时，接管并明确分支目的。"
+                f"本节点关键语义：{node_key_info or '按主SOP定义执行'}。"
+            ),
             "bind_guideline_ids": [],
             "transitions": [
                 {
@@ -173,7 +238,10 @@ def _build_branch_journey_fallback(
             "state_id": "branch_state_001",
             "state_name": "信息澄清",
             "state_type": "chat",
-            "instruction": "补齐必要信息与约束条件，避免误导与过度承诺。",
+            "instruction": (
+                "补齐必要信息与约束条件，避免误导与过度承诺；"
+                f"优先围绕主节点退出条件推进：{node_exit_condition or '完成当前节点目标'}。"
+            ),
             "bind_guideline_ids": [],
             "transitions": [
                 {
@@ -187,7 +255,10 @@ def _build_branch_journey_fallback(
             "state_id": "branch_state_002",
             "state_name": "给出可执行方案",
             "state_type": "chat",
-            "instruction": f"围绕业务场景给出 1 个优先方案 + 1 个备选方案（如适用），与[{business_desc[:40]}]一致。",
+            "instruction": (
+                f"围绕业务场景给出 1 个优先方案 + 1 个备选方案（如适用），与[{business_desc[:40]}]一致。"
+                f"{' 结合用户画像做分层表达。' if user_profile_snippet else ''}"
+            ),
             "bind_guideline_ids": [],
             "transitions": [
                 {
@@ -201,7 +272,7 @@ def _build_branch_journey_fallback(
             "state_id": "branch_state_003",
             "state_name": "确认与风险提示",
             "state_type": "chat",
-            "instruction": "再次确认关键点，给出必要的合规披露与风险提示，避免争议。",
+            "instruction": "再次确认关键点，给出必要的合规披露与风险提示，避免争议；确保可满足主节点退出条件。",
             "bind_guideline_ids": [],
             "transitions": [
                 {
@@ -240,8 +311,8 @@ def _build_branch_journey_fallback(
         ],
         "timeout": 900,
         "sop_states": states,
-        "fallback_source": "hardcoded_template",  # 标识：完全固化模板
-        "fallback_warning": "此分支SOP由固化模板生成，未根据业务特点定制",
+        "fallback_source": "node_semantic_template",  # 标识：节点语义驱动模板
+        "fallback_warning": "此分支SOP由节点语义模板生成，已注入主节点语义与画像摘要",
     }
 
 
@@ -277,13 +348,96 @@ _BRANCH_SOP_FEW_SHOT_EXAMPLE = '''
 '''
 
 
+async def _force_generate_branch_states_when_rejected(
+    *,
+    agent: Any,
+    node_id: str,
+    node_name: str,
+    node_key_info: str,
+    node_exit_condition: str,
+    business_desc: str,
+    business_scenario: str,
+    user_profile_snippet: str,
+    primary_language: str,
+    supported_languages: List[str],
+) -> List[dict]:
+    """当模型判定无需分支时，二次强制请求最小可用分支（5节点）。"""
+    language_instruction = build_language_instruction(primary_language, supported_languages)
+    prompt = f"""
+请直接生成该主节点的“最小可用二级分支SOP”，不要返回 need_branch=false。
+
+## 主节点
+- node_id: {node_id}
+- node_name: {node_name}
+- node_key_info: {node_key_info or "（无）"}
+- node_exit_condition: {node_exit_condition or "（无）"}
+
+## 业务描述
+{business_desc}
+
+{scenario_block_markdown(business_scenario)}
+
+## 用户画像（可选）
+{user_profile_snippet or "无"}
+
+## 强制要求
+1) 必须输出 5 个状态；
+2) 前4个状态包含 condition 和 condition_examples；
+3) 第5个状态为回归主干结束态；
+4) 禁止输出解释、禁止输出 need_branch 字段，只输出 JSON 数组。
+
+## 输出格式（JSON数组）
+[
+  {{
+    "state_name": "节点名称",
+    "instruction": "节点指令",
+    "condition": "转换条件",
+    "condition_examples": ["示例1","示例2"]
+  }}
+]
+
+## Language
+{language_instruction}
+"""
+    try:
+        response = await agent.call_llm(
+            prompt=prompt,
+            context={
+                "node_id": node_id,
+                "node_name": node_name,
+                "node_key_info": node_key_info,
+                "node_exit_condition": node_exit_condition,
+                "business_desc": business_desc,
+                "business_scenario": business_scenario,
+            },
+        )
+        data = repair_json((response or "").strip(), return_objects=True)
+        if not isinstance(data, list):
+            return []
+        valid = [x for x in data if isinstance(x, dict)]
+        if len(valid) < 5:
+            return []
+        return valid[:8]
+    except Exception:
+        return []
+
+
 async def _generate_branch_journey_via_agent(
     *,
     main_journey_name: str,
     node_id: str,
     node_name: str,
+    node_key_info: str = "",
+    node_exit_condition: str = "",
     business_desc: str,
+    business_scenario: str = "",
     private_knowledge_snippet: str,
+    user_profile_snippet: str = "",
+    main_sop_markdown: str = "",
+    clarification_answers_text: str = "",
+    deep_research_results: str = "",
+    primary_language: str,
+    supported_languages: List[str],
     orchestrator,
 ) -> dict:
     """通过Agent动态生成分支SOP。
@@ -296,18 +450,35 @@ async def _generate_branch_journey_via_agent(
     5. 所有fallback输出都会标记fallback_source字段
     """
     
+    language_instruction = build_language_instruction(primary_language, supported_languages)
     prompt = f'''
 请根据以下信息，判断是否需要为该主节点生成二级分支SOP。
 
 ## 业务描述
 {business_desc}
 
+{scenario_block_markdown(business_scenario)}
+
 ## 私域知识（可选）
 {private_knowledge_snippet or "无"}
+
+## 用户画像（可选）
+{user_profile_snippet or "无"}
+
+## Step1 人工确认主SOP（可选）
+{(main_sop_markdown or "无")[:1200]}
+
+## Step2 澄清问答（可选）
+{(clarification_answers_text or "无")[:1200]}
+
+## Deep Research（可选）
+{(deep_research_results or "无")[:1200]}
 
 ## 主节点信息
 - node_id: {node_id}
 - node_name: {node_name}
+- node_key_info: {node_key_info or "（无）"}
+- node_exit_condition: {node_exit_condition or "（无）"}
 
 ## 判断标准
 请根据以下标准判断是否需要生成二级分支：
@@ -351,6 +522,9 @@ async def _generate_branch_journey_via_agent(
 6. 如果确实没有需要展开的内容，请诚实返回 need_branch: false，不要强行生成无意义的内容
 
 请只输出JSON，不要输出其他内容。
+
+## Language
+{language_instruction}
 '''
 
     try:
@@ -362,8 +536,14 @@ async def _generate_branch_journey_via_agent(
                 main_journey_name=main_journey_name,
                 node_id=node_id,
                 node_name=node_name,
+                node_key_info=node_key_info,
+                node_exit_condition=node_exit_condition,
                 business_desc=business_desc,
+                business_scenario=business_scenario,
                 private_knowledge_snippet=private_knowledge_snippet,
+                user_profile_snippet=user_profile_snippet,
+                primary_language=primary_language,
+                supported_languages=supported_languages,
                 agent=None,
             )
         
@@ -371,8 +551,14 @@ async def _generate_branch_journey_via_agent(
             prompt=prompt,
             context={
                 "business_desc": business_desc,
+                "business_scenario": business_scenario,
                 "node_id": node_id,
                 "node_name": node_name,
+                "node_key_info": node_key_info,
+                "node_exit_condition": node_exit_condition,
+                "main_sop_markdown": main_sop_markdown,
+                "clarification_answers_text": clarification_answers_text,
+                "deep_research_results": deep_research_results,
             },
         )
         
@@ -382,8 +568,14 @@ async def _generate_branch_journey_via_agent(
                 main_journey_name=main_journey_name,
                 node_id=node_id,
                 node_name=node_name,
+                node_key_info=node_key_info,
+                node_exit_condition=node_exit_condition,
                 business_desc=business_desc,
+                business_scenario=business_scenario,
                 private_knowledge_snippet=private_knowledge_snippet,
+                user_profile_snippet=user_profile_snippet,
+                primary_language=primary_language,
+                supported_languages=supported_languages,
                 agent=agent,
             )
         
@@ -395,26 +587,53 @@ async def _generate_branch_journey_via_agent(
                 main_journey_name=main_journey_name,
                 node_id=node_id,
                 node_name=node_name,
+                node_key_info=node_key_info,
+                node_exit_condition=node_exit_condition,
                 business_desc=business_desc,
+                business_scenario=business_scenario,
                 private_knowledge_snippet=private_knowledge_snippet,
+                user_profile_snippet=user_profile_snippet,
+                primary_language=primary_language,
+                supported_languages=supported_languages,
                 agent=agent,
             )
         
         need_branch = sop_data.get("need_branch", True)
         if need_branch is False:
             reason = sop_data.get("reason", "模型判断不需要二级分支")
-            logger.info(f"【模型决策】主节点[{node_name}]不需要二级分支，原因: {reason}")
-            return {
-                "sop_id": f"{main_journey_name}__branch_{node_id}_skipped",
-                "sop_type": "branch",
-                "parent_sop_id": f"{main_journey_name}_sop_001",
-                "parent_state_id": node_id,
-                "sop_title": f"{node_name} - 无需二级分支",
-                "sop_description": f"模型判断该节点不需要二级分支: {reason}",
-                "sop_states": [],
-                "skipped_by_model": True,
-                "skip_reason": reason,
-            }
+            logger.info(f"【模型决策】主节点[{node_name}]不需要二级分支，尝试二次强制生成。原因: {reason}")
+            forced_states = await _force_generate_branch_states_when_rejected(
+                agent=agent,
+                node_id=node_id,
+                node_name=node_name,
+                node_key_info=node_key_info,
+                node_exit_condition=node_exit_condition,
+                business_desc=business_desc,
+                business_scenario=business_scenario,
+                user_profile_snippet=user_profile_snippet,
+                primary_language=primary_language,
+                supported_languages=supported_languages,
+            )
+            if forced_states:
+                sop_data = {
+                    "need_branch": True,
+                    "sop_title": f"{node_name} 二级分支 Journey",
+                    "sop_states": forced_states,
+                    "forced_regenerated_from_need_branch_false": True,
+                    "forced_regen_reason": reason,
+                }
+            else:
+                return {
+                    "sop_id": f"{main_journey_name}__branch_{node_id}_skipped",
+                    "sop_type": "branch",
+                    "parent_sop_id": f"{main_journey_name}_sop_001",
+                    "parent_state_id": node_id,
+                    "sop_title": f"{node_name} - 无需二级分支",
+                    "sop_description": f"模型判断该节点不需要二级分支: {reason}",
+                    "sop_states": [],
+                    "skipped_by_model": True,
+                    "skip_reason": reason,
+                }
         
         if "sop_states" not in sop_data:
             logger.warning("Agent返回的结果不包含sop_states，使用fallback模板填空模式")
@@ -422,8 +641,14 @@ async def _generate_branch_journey_via_agent(
                 main_journey_name=main_journey_name,
                 node_id=node_id,
                 node_name=node_name,
+                node_key_info=node_key_info,
+                node_exit_condition=node_exit_condition,
                 business_desc=business_desc,
+                business_scenario=business_scenario,
                 private_knowledge_snippet=private_knowledge_snippet,
+                user_profile_snippet=user_profile_snippet,
+                primary_language=primary_language,
+                supported_languages=supported_languages,
                 agent=agent,
             )
         
@@ -434,8 +659,14 @@ async def _generate_branch_journey_via_agent(
                 main_journey_name=main_journey_name,
                 node_id=node_id,
                 node_name=node_name,
+                node_key_info=node_key_info,
+                node_exit_condition=node_exit_condition,
                 business_desc=business_desc,
+                business_scenario=business_scenario,
                 private_knowledge_snippet=private_knowledge_snippet,
+                user_profile_snippet=user_profile_snippet,
+                primary_language=primary_language,
+                supported_languages=supported_languages,
                 agent=agent,
             )
         
@@ -475,8 +706,14 @@ async def _generate_branch_journey_via_agent(
             main_journey_name=main_journey_name,
             node_id=node_id,
             node_name=node_name,
+            node_key_info=node_key_info,
+            node_exit_condition=node_exit_condition,
             business_desc=business_desc,
+            business_scenario=business_scenario,
             private_knowledge_snippet=private_knowledge_snippet,
+            user_profile_snippet=user_profile_snippet,
+            primary_language=primary_language,
+            supported_languages=supported_languages,
             agent=orchestrator.agents.get("CoordinatorAgent") if orchestrator.agents else None,
         )
 
@@ -486,8 +723,17 @@ async def _generate_branch_journey_via_fallback(
     main_journey_name: str,
     node_id: str,
     node_name: str,
+    node_key_info: str = "",
+    node_exit_condition: str = "",
     business_desc: str,
+    business_scenario: str = "",
     private_knowledge_snippet: str = "",
+    user_profile_snippet: str = "",
+    main_sop_markdown: str = "",
+    clarification_answers_text: str = "",
+    deep_research_results: str = "",
+    primary_language: str = "zh-CN",
+    supported_languages: List[str] | None = None,
     agent: Any = None,
 ) -> dict:
     """Fallback模板填空模式：让模型只填写关键字段。"""
@@ -495,17 +741,34 @@ async def _generate_branch_journey_via_fallback(
     logger.warning(f"【FALLBACK模式】使用模板填空模式生成分支SOP - {node_name}")
     logger.warning("=" * 60)
     
+    language_instruction = build_language_instruction(primary_language, supported_languages or [primary_language])
     fallback_prompt = f'''
 请根据以下信息，生成分支SOP的关键字段。
 
 ## 业务描述
 {business_desc}
 
+{scenario_block_markdown(business_scenario)}
+
 ## 私域知识（可选）
 {private_knowledge_snippet or "无"}
 
+## 用户画像（可选）
+{user_profile_snippet or "无"}
+
+## Step1 人工确认主SOP（可选）
+{(main_sop_markdown or "无")[:1200]}
+
+## Step2 澄清问答（可选）
+{(clarification_answers_text or "无")[:1200]}
+
+## Deep Research（可选）
+{(deep_research_results or "无")[:1200]}
+
 ## 主节点
 - node_name: {node_name}
+- node_key_info: {node_key_info or "（无）"}
+- node_exit_condition: {node_exit_condition or "（无）"}
 
 ## 任务
 请生成5-6个分支SOP节点，每个节点只需要提供：
@@ -528,6 +791,9 @@ async def _generate_branch_journey_via_fallback(
 - 节点数量控制在5-6个
 - 最后一个节点不需要condition
 - 只输出JSON数组
+
+## Language
+{language_instruction}
 '''
     
     states_data = None
@@ -536,7 +802,14 @@ async def _generate_branch_journey_via_fallback(
         try:
             response = await agent.call_llm(
                 prompt=fallback_prompt,
-                context={"business_desc": business_desc, "node_name": node_name},
+                context={
+                    "business_desc": business_desc,
+                    "business_scenario": business_scenario,
+                    "node_name": node_name,
+                    "node_key_info": node_key_info,
+                    "node_exit_condition": node_exit_condition,
+                    "user_profile_snippet": user_profile_snippet,
+                },
             )
             if response:
                 states_data = repair_json(response.strip(), return_objects=True)
@@ -549,6 +822,9 @@ async def _generate_branch_journey_via_fallback(
             main_journey_name=main_journey_name,
             node_id=node_id,
             node_name=node_name,
+            node_key_info=node_key_info,
+            node_exit_condition=node_exit_condition,
+            user_profile_snippet=user_profile_snippet,
             business_desc=business_desc,
         )
     
@@ -558,6 +834,9 @@ async def _generate_branch_journey_via_fallback(
             main_journey_name=main_journey_name,
             node_id=node_id,
             node_name=node_name,
+            node_key_info=node_key_info,
+            node_exit_condition=node_exit_condition,
+            user_profile_snippet=user_profile_snippet,
             business_desc=business_desc,
         )
     
@@ -593,6 +872,9 @@ async def _generate_branch_journey_via_fallback(
             main_journey_name=main_journey_name,
             node_id=node_id,
             node_name=node_name,
+            node_key_info=node_key_info,
+            node_exit_condition=node_exit_condition,
+            user_profile_snippet=user_profile_snippet,
             business_desc=business_desc,
         )
     
@@ -621,7 +903,7 @@ async def _generate_branch_journey_via_fallback(
     return journey
 
 
-def _build_local_guidelines(*, main_journey_name: str, node_id: str, node_name: str) -> dict:
+def _build_local_guidelines(*, main_journey_name: str, node_id: str, node_name: str, language: str) -> dict:
     prefix = f"{_safe_id(main_journey_name)}_{_safe_id(node_id)}"
     cr_takeover = f"{prefix}_cr_takeover_001"
     cr_no_overpromise = f"{prefix}_cr_no_overpromise_002"
@@ -629,31 +911,62 @@ def _build_local_guidelines(*, main_journey_name: str, node_id: str, node_name: 
     cr_clarify_evidence = f"{prefix}_cr_clarify_evidence_004"
     cr_privacy_min = f"{prefix}_cr_privacy_min_005"
     
+    is_en = language == "en-US"
+    takeover_content = (
+        f"Let me quickly confirm your top priority in '{node_name}'. "
+        "I will ask 1-2 key questions and handle it first."
+        if is_en
+        else f"我先确认一下：您现在在「{node_name}」这个环节，主要希望我优先帮您处理哪一点？我可以用 1-2 个问题快速确认。"
+    )
+    no_overpromise_content = (
+        "I will explain as clearly as possible, but any final result or interpretation "
+        "must follow official terms, system records, or manual verification."
+        if is_en
+        else "我会尽力为您说明，但涉及具体结果/最终解释仍需以正式条款、系统记录或人工核验为准，避免造成误解。"
+    )
+    return_main_content = (
+        f"Great, your '{node_name}' issue is handled. Let's continue the main flow."
+        if is_en
+        else f"好的，关于「{node_name}」的问题已经处理完毕。我们继续主流程吧。"
+    )
+    clarify_evidence_content = (
+        "You can verify this via official channels or policy terms. "
+        "I can share the exact lookup path or send supporting materials."
+        if is_en
+        else "您提到的信息可以在我们的官方网站或正式条款中查到，我可以为您提供具体的查询方式或发送相关材料给您。"
+    )
+    privacy_min_content = (
+        "To continue your request, I need to confirm only the minimum required information. "
+        "It will be used for this service only and kept confidential. Is that okay?"
+        if is_en
+        else "为了继续处理您的请求，我需要确认几个必要信息。这些信息仅用于本次服务，我们会严格保密。请问您方便提供吗？"
+    )
+
     sop_canned_responses: List[dict] = [
         {
             "canned_response_id": cr_takeover,
-            "content": f"我先确认一下：您现在在「{node_name}」这个环节，主要希望我优先帮您处理哪一点？我可以用 1-2 个问题快速确认。",
-            "language": "zh-CN",
+            "content": takeover_content,
+            "language": language,
         },
         {
             "canned_response_id": cr_no_overpromise,
-            "content": "我会尽力为您说明，但涉及具体结果/最终解释仍需以正式条款、系统记录或人工核验为准，避免造成误解。",
-            "language": "zh-CN",
+            "content": no_overpromise_content,
+            "language": language,
         },
         {
             "canned_response_id": cr_return_main,
-            "content": f"好的，关于「{node_name}」的问题已经处理完毕。我们继续主流程吧。",
-            "language": "zh-CN",
+            "content": return_main_content,
+            "language": language,
         },
         {
             "canned_response_id": cr_clarify_evidence,
-            "content": "您提到的信息可以在我们的官方网站或正式条款中查到，我可以为您提供具体的查询方式或发送相关材料给您。",
-            "language": "zh-CN",
+            "content": clarify_evidence_content,
+            "language": language,
         },
         {
             "canned_response_id": cr_privacy_min,
-            "content": "为了继续处理您的请求，我需要确认几个必要信息。这些信息仅用于本次服务，我们会严格保密。请问您方便提供吗？",
-            "language": "zh-CN",
+            "content": privacy_min_content,
+            "language": language,
         },
     ]
     
@@ -661,8 +974,16 @@ def _build_local_guidelines(*, main_journey_name: str, node_id: str, node_name: 
         {
             "guideline_id": f"{prefix}_branch_takeover_001",
             "scope": "sop_only",
-            "condition": f"进入[{node_name}]二级分支且用户意图不清晰",
-            "action": f"使用分支接管模板话术，确认分支处理目标并提出关键澄清问题，引导用户明确需求。",
+                "condition": (
+                    f"User enters [{node_name}] branch and intent remains unclear"
+                    if is_en
+                    else f"进入[{node_name}]二级分支且用户意图不清晰"
+                ),
+                "action": (
+                    "Use takeover template to clarify branch goal and ask key questions."
+                    if is_en
+                    else "使用分支接管模板话术，确认分支处理目标并提出关键澄清问题，引导用户明确需求。"
+                ),
             "priority": 4,
             "composition_mode": "FLUID",
             "bind_canned_response_ids": [cr_takeover],
@@ -672,8 +993,16 @@ def _build_local_guidelines(*, main_journey_name: str, node_id: str, node_name: 
         {
             "guideline_id": f"{prefix}_branch_no_overpromise_002",
             "scope": "sop_only",
-            "condition": "用户要求明确承诺、赔付或结果保证",
-            "action": "使用合规免责模板话术，避免绝对化承诺，说明需要以正式条款/系统记录/人工核验为准，并引导获取权威信息。",
+                "condition": (
+                    "User asks for explicit guarantees, payout promises, or final outcomes"
+                    if is_en
+                    else "用户要求明确承诺、赔付或结果保证"
+                ),
+                "action": (
+                    "Use compliance-safe wording, avoid absolute promises, and refer to official terms/records."
+                    if is_en
+                    else "使用合规免责模板话术，避免绝对化承诺，说明需要以正式条款/系统记录/人工核验为准，并引导获取权威信息。"
+                ),
             "priority": 3,
             "composition_mode": "FLUID",
             "bind_canned_response_ids": [cr_no_overpromise],
@@ -683,8 +1012,16 @@ def _build_local_guidelines(*, main_journey_name: str, node_id: str, node_name: 
         {
             "guideline_id": f"{prefix}_branch_return_main_003",
             "scope": "sop_only",
-            "condition": "分支场景已处理完成或用户拒绝继续分支",
-            "action": "使用回归主流程模板话术，总结分支结论并引导用户返回主干节点继续流程。",
+                "condition": (
+                    "Branch case is completed or user declines further branch handling"
+                    if is_en
+                    else "分支场景已处理完成或用户拒绝继续分支"
+                ),
+                "action": (
+                    "Summarize branch outcome and guide user back to main journey."
+                    if is_en
+                    else "使用回归主流程模板话术，总结分支结论并引导用户返回主干节点继续流程。"
+                ),
             "priority": 6,
             "composition_mode": "FLUID",
             "bind_canned_response_ids": [cr_return_main],
@@ -694,8 +1031,16 @@ def _build_local_guidelines(*, main_journey_name: str, node_id: str, node_name: 
         {
             "guideline_id": f"{prefix}_branch_clarify_evidence_004",
             "scope": "sop_only",
-            "condition": "用户对信息来源/合规性/可信度提出质疑",
-            "action": "使用证据澄清模板话术，提供可核验来源（官方材料/条款/联系方式），避免编造法规或机构背书。",
+                "condition": (
+                    "User questions source credibility, compliance, or trustworthiness"
+                    if is_en
+                    else "用户对信息来源/合规性/可信度提出质疑"
+                ),
+                "action": (
+                    "Provide verifiable sources (official materials/terms/contact), avoid fabricated references."
+                    if is_en
+                    else "使用证据澄清模板话术，提供可核验来源（官方材料/条款/联系方式），避免编造法规或机构背书。"
+                ),
             "priority": 5,
             "composition_mode": "FLUID",
             "bind_canned_response_ids": [cr_clarify_evidence],
@@ -705,8 +1050,16 @@ def _build_local_guidelines(*, main_journey_name: str, node_id: str, node_name: 
         {
             "guideline_id": f"{prefix}_branch_privacy_min_005",
             "scope": "sop_only",
-            "condition": "需要收集用户信息以继续分支处理",
-            "action": "使用隐私保护模板话术，最小化收集必要字段，告知用途与保留方式，避免索取无关敏感信息。",
+                "condition": (
+                    "Additional user information is needed to proceed"
+                    if is_en
+                    else "需要收集用户信息以继续分支处理"
+                ),
+                "action": (
+                    "Use privacy-safe wording, collect minimum required data, and explain usage."
+                    if is_en
+                    else "使用隐私保护模板话术，最小化收集必要字段，告知用途与保留方式，避免索取无关敏感信息。"
+                ),
             "priority": 4,
             "composition_mode": "FLUID",
             "bind_canned_response_ids": [cr_privacy_min],
@@ -811,6 +1164,10 @@ async def _generate_glossary_via_agent(
     node_id: str,
     node_name: str,
     business_desc: str,
+    business_scenario: str = "",
+    primary_language: str,
+    supported_languages: List[str],
+    existing_glossary_names: List[str],
     orchestrator,
 ) -> dict:
     """通过Agent动态生成分支术语表。
@@ -821,11 +1178,14 @@ async def _generate_glossary_via_agent(
     3. 如果不需要，返回空术语表
     """
     
+    language_instruction = build_language_instruction(primary_language, supported_languages)
     prompt = f'''
 请根据以下信息，判断该分支是否需要专属术语，并生成术语表。
 
 ## 业务描述
 {business_desc}
+
+{scenario_block_markdown(business_scenario)}
 
 ## 分支节点
 - node_id: {node_id}
@@ -838,6 +1198,9 @@ async def _generate_glossary_via_agent(
 3. 该分支是否有需要统一理解的专有名词？
 
 如果以上条件都不满足，说明该分支不需要专属术语，请返回空术语表。
+
+## 已有主术语库（禁止重复输出）
+{json.dumps(existing_glossary_names[:120], ensure_ascii=False)}
 
 ## Few-Shot 示例
 {_GLOSSARY_FEW_SHOT_EXAMPLE}
@@ -863,16 +1226,20 @@ async def _generate_glossary_via_agent(
 }}
 
 ## 重要提示
-1. 术语数量：主术语库必须包含15-20个术语，覆盖产品、业务、合规、服务四大类别
+1. 分支术语仅用于补充，数量控制在 0-5 个（0 个时返回 need_glossary=false）
 2. 术语必须是专业名词或概念，不能是句子或短语
 3. 术语长度通常在2-8个字（中文）或2-15个字符（日文/英文）
 4. 每个术语必须有明确的定义
 5. 同义词应该是该术语的其他表达方式
 6. 如果确实没有需要定义的术语，请诚实返回 need_glossary: false
 7. **输出语言必须与业务描述的语言保持一致**：如果业务描述是中文，术语名称、描述、同义词都必须是中文；如果是日文，则全部使用日文；如果是英文，则全部使用英文
-8. **术语覆盖要求**：必须覆盖产品术语（4-6个）、业务/流程术语（5-7个）、合规/法规术语（4-6个）、服务/沟通术语（2-4个）
+8. **禁止重复**：不要输出主术语库中已存在的术语名（包括同义词近似表达）
+9. 分支术语要与当前节点[{node_name}]强相关，优先输出该节点新增概念，而不是通用保险词
 
 请只输出JSON，不要输出其他内容。
+
+## Language
+{language_instruction}
 '''
 
     try:
@@ -886,6 +1253,7 @@ async def _generate_glossary_via_agent(
             prompt=prompt,
             context={
                 "business_desc": business_desc,
+                "business_scenario": business_scenario,
                 "node_id": node_id,
                 "node_name": node_name,
             },
@@ -926,7 +1294,7 @@ async def _generate_glossary_via_agent(
                 "name": name,
                 "description": term_data.get("description", f"在[{node_name}]分支场景中的术语：{name}"),
                 "synonyms": term_data.get("synonyms", []),
-                "language": "zh-CN" if re.match(r"[\u4e00-\u9fff]", name) else "ja-JP",
+                "language": primary_language,
             })
         
         if len(terms) == 0:
@@ -1040,11 +1408,22 @@ async def _run_node_task(
     node: dict,
     business_desc: str,
     private_knowledge_snippet: str,
+    user_profile_snippet: str,
+    primary_language: str,
+    supported_languages: List[str],
+    existing_glossary_names: List[str],
     global_texts: List[str],
+    guideline_quality_policy: Dict[str, Any],
     orchestrator,
+    business_scenario: str = "",
+    main_sop_markdown: str = "",
+    clarification_answers_text: str = "",
+    step5_deep_research_results: str = "",
 ) -> NodeTaskOutput:
     node_id = str(node.get("node_id") or "node_unknown")
     node_name = str(node.get("node_name") or node_id)
+    node_key_info = str(node.get("node_key_info") or node.get("instruction") or "")
+    node_exit_condition = str(node.get("exit_condition") or "")
     node_dir = output_dir / f"node_{node_id}"
     node_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1053,50 +1432,45 @@ async def _run_node_task(
         main_journey_name=main_journey_name,
         node_id=node_id,
         node_name=node_name,
+        node_key_info=node_key_info,
+        node_exit_condition=node_exit_condition,
         business_desc=business_desc,
+        business_scenario=business_scenario,
+        main_sop_markdown=main_sop_markdown,
+        clarification_answers_text=clarification_answers_text,
+        deep_research_results=step5_deep_research_results,
         private_knowledge_snippet=private_knowledge_snippet,
+        user_profile_snippet=user_profile_snippet,
+        primary_language=primary_language,
+        supported_languages=supported_languages,
         orchestrator=orchestrator,
     )
     
-    # 检查是否被模型跳过
+    # 按质量要求：Step5 需覆盖每个主节点，模型若判定“跳过”则强制回落到模板分支。
     skipped_by_model = journey.get("skipped_by_model", False)
     skip_reason = journey.get("skip_reason", "")
-    
     if skipped_by_model:
-        logger.info(f"【模型决策】节点[{node_name}]被跳过: {skip_reason}")
-        # 仍然写入journey文件，标记为跳过
-        journey_file = node_dir / f"step5_journeys_{node_id}.json"
-        journey_file.write_text(json.dumps(journey, ensure_ascii=False, indent=2), encoding="utf-8")
-        
-        # 创建空的占位文件
-        guidelines_file = node_dir / f"step5_guidelines_{node_id}.json"
-        guidelines_file.write_text(json.dumps({"skipped": True, "reason": skip_reason}, ensure_ascii=False, indent=2), encoding="utf-8")
-        
-        glossary_file = node_dir / f"step5_glossary_{node_id}.json"
-        glossary_file.write_text(json.dumps({"skipped": True, "reason": skip_reason}, ensure_ascii=False, indent=2), encoding="utf-8")
-        
-        tools_file = node_dir / f"step5_tools_{node_id}.json"
-        tools_file.write_text(json.dumps({"skipped": True, "reason": skip_reason}, ensure_ascii=False, indent=2), encoding="utf-8")
-        
-        observations_file = node_dir / f"sop_observations_{node_id}.json"
-        observations_file.write_text(json.dumps({"skipped": True, "reason": skip_reason}, ensure_ascii=False, indent=2), encoding="utf-8")
-        
-        summary = f"# Step 5 Summary - {node_id}\n\n- node_id: {node_id}\n- node_name: {node_name}\n- generated_at: {datetime.now().isoformat()}\n\n## 状态\n模型决策：跳过二级分支生成\n原因：{skip_reason}\n"
-        summary_file = node_dir / f"step5_summary_{node_id}.md"
-        summary_file.write_text(summary, encoding="utf-8")
-        
-        return NodeTaskOutput(
+        logger.warning(f"【质量兜底】节点[{node_name}]被模型判定跳过，改用fallback生成分支。原因: {skip_reason}")
+        journey = await _generate_branch_journey_via_fallback(
+            main_journey_name=main_journey_name,
             node_id=node_id,
             node_name=node_name,
-            journey_file=journey_file,
-            guidelines_file=guidelines_file,
-            glossary_file=glossary_file,
-            tools_file=tools_file,
-            summary_file=summary_file,
-            observations_file=observations_file,
-            skipped_by_model=True,
-            skip_reason=skip_reason,
+            node_key_info=node_key_info,
+            node_exit_condition=node_exit_condition,
+            business_desc=business_desc,
+            business_scenario=business_scenario,
+            main_sop_markdown=main_sop_markdown,
+            clarification_answers_text=clarification_answers_text,
+            deep_research_results=step5_deep_research_results,
+            private_knowledge_snippet=private_knowledge_snippet,
+            user_profile_snippet=user_profile_snippet,
+            primary_language=primary_language,
+            supported_languages=supported_languages,
+            agent=orchestrator.agents.get("CoordinatorAgent") if orchestrator and orchestrator.agents else None,
         )
+        journey["forced_from_model_skip"] = True
+        journey["skip_reason"] = skip_reason
+        skipped_by_model = False
     
     # 检查是否使用了fallback模式
     fallback_source = journey.get("fallback_source")
@@ -1107,9 +1481,25 @@ async def _run_node_task(
     journey_file.write_text(json.dumps(journey, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # 2) local guidelines + dedupe vs global
-    guidelines = _build_local_guidelines(main_journey_name=main_journey_name, node_id=node_id, node_name=node_name)
+    guidelines = _build_local_guidelines(
+        main_journey_name=main_journey_name,
+        node_id=node_id,
+        node_name=node_name,
+        language=primary_language,
+    )
     local_list = _ensure_list(guidelines.get("sop_scoped_guidelines"))
-    guidelines["sop_scoped_guidelines"] = _heuristic_dedupe_local_guidelines(local_list, global_texts)
+    deduped_local = _heuristic_dedupe_local_guidelines(local_list, global_texts)
+    filtered_local, removed_vague = filter_vague_guidelines(
+        deduped_local,
+        policy=guideline_quality_policy,
+    )
+    if removed_vague:
+        logger.warning(
+            "Step5节点[%s]过滤模糊condition局部guideline: removed=%d",
+            node_name,
+            len(removed_vague),
+        )
+    guidelines["sop_scoped_guidelines"] = filtered_local
     guidelines_file = node_dir / f"step5_guidelines_{node_id}.json"
     guidelines_file.write_text(json.dumps(guidelines, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -1119,6 +1509,10 @@ async def _run_node_task(
         node_id=node_id,
         node_name=node_name,
         business_desc=business_desc,
+        business_scenario=business_scenario,
+        primary_language=primary_language,
+        supported_languages=supported_languages,
+        existing_glossary_names=existing_glossary_names,
         orchestrator=orchestrator,
     )
     glossary_file = node_dir / f"step5_glossary_{node_id}.json"
@@ -1153,6 +1547,7 @@ async def _run_node_task(
         tools_file=tools_file,
         summary_file=summary_file,
         observations_file=observations_file,
+        removed_vague_guidelines_count=len(removed_vague),
     )
 
 
@@ -1172,14 +1567,92 @@ async def step5_branch_sop_parallel_handler(context: Dict[str, Any], orchestrato
     output_base_dir = output_dir.parent.resolve()
     step3_dir = output_base_dir / "step3_global_rules_and_glossary"
     _, global_texts = _load_global_guidelines(step3_dir)
+    existing_glossary_names = _load_existing_glossary_names(step3_dir)
+    sys_cfg = ((context.get("config") or {}).get("system_config") or getattr(orchestrator, "config", {}).get("system_config", {}) or {})
+    guideline_quality_policy = (sys_cfg.get("guideline_quality", {}) or {})
 
     backbone = context.get("main_sop_backbone", {}) or {}
     nodes = _ensure_list(backbone.get("main_sop_nodes"))
     if not nodes:
         raise ValueError("Step5 requires main_sop_backbone.main_sop_nodes from Step2")
+    # 优先吸收 Step3 精化后的主SOP语义，提升 Step5 分支生成质量。
+    refined_file = step3_dir / "step3_refined_main_sop.json"
+    if refined_file.exists():
+        try:
+            refined_data = json.loads(refined_file.read_text(encoding="utf-8"))
+            refined_nodes = _ensure_list(refined_data.get("main_sop_nodes"))
+            refined_by_id = {
+                str(n.get("node_id") or "").strip(): n
+                for n in refined_nodes
+                if isinstance(n, dict) and str(n.get("node_id") or "").strip()
+            }
+            merged_nodes: List[dict] = []
+            for node in nodes:
+                if not isinstance(node, dict):
+                    continue
+                node_id = str(node.get("node_id") or "").strip()
+                refined = refined_by_id.get(node_id, {})
+                merged = dict(node)
+                if refined:
+                    if refined.get("node_key_info") and not merged.get("node_key_info"):
+                        merged["node_key_info"] = refined.get("node_key_info")
+                    if refined.get("exit_condition"):
+                        merged["exit_condition"] = refined.get("exit_condition")
+                    if not merged.get("instruction") and refined.get("node_key_info"):
+                        merged["instruction"] = refined.get("node_key_info")
+                merged_nodes.append(merged)
+            if merged_nodes:
+                nodes = merged_nodes
+        except Exception as e:
+            logger.warning(f"Step5 加载 Step3 精化主SOP失败，将使用原始主干: {type(e).__name__}: {e}")
 
     business_desc = str(context.get("business_desc", ""))
+    business_scenario = str(context.get("business_scenario", "") or "")
+    step1_main_sop_md = output_base_dir / "step1_objective_alignment_main_sop" / "main_sop.md"
+    main_sop_markdown = ""
+    if step1_main_sop_md.exists():
+        try:
+            main_sop_markdown = step1_main_sop_md.read_text(encoding="utf-8")
+        except Exception:
+            main_sop_markdown = ""
+    clarification_answers_text = ""
+    step2_answers_json = output_base_dir / "step2_requirement_clarification" / "step2_clarification_answers.json"
+    if step2_answers_json.exists():
+        try:
+            clarification_answers_text = step2_answers_json.read_text(encoding="utf-8")
+        except Exception:
+            clarification_answers_text = ""
+
+    step5_deep_research_results = ""
+    deep_research_tool = (
+        orchestrator.get_tool("deep_research")
+        if hasattr(orchestrator, "list_tools") and "deep_research" in (orchestrator.list_tools() or [])
+        else None
+    )
+    if deep_research_tool is not None:
+        try:
+            dr_query = (
+                "请基于主SOP与澄清问答，给出用于二级分支挖掘的研究要点："
+                "每个主节点可拆分子任务、常见异议、局部术语与可调用工具建议。"
+                f" 业务描述={business_desc}; 场景={business_scenario or 'N/A'}; "
+                f"主SOP摘要={(main_sop_markdown or 'N/A')[:500]}; "
+                f"澄清答案摘要={(clarification_answers_text or 'N/A')[:500]}"
+            )
+            step5_deep_research_results = str(
+                await deep_research_tool.search(
+                    dr_query,
+                    audit_output_dir=str(output_dir),
+                    caller_agent="Step5_BranchSOPParallel",
+                    query_tag="step5_branch_injected_knowledge",
+                )
+            )
+        except Exception as e:
+            logger.warning(f"Step5 deep research failed: {e}")
+
+    primary_language = context.get("primary_language", "zh-CN")
+    supported_languages = context.get("supported_languages", [primary_language])
     private_knowledge_snippet = _build_private_knowledge_snippet(context)
+    user_profile_snippet = _build_user_profile_snippet(context)
     main_journey_name = _safe_id(str(context.get("agent_id", "")) or "main_journey")
     if main_journey_name == "id":
         main_journey_name = "main_journey"
@@ -1195,8 +1668,17 @@ async def step5_branch_sop_parallel_handler(context: Dict[str, Any], orchestrato
                 main_journey_name=main_journey_name,
                 node=node,
                 business_desc=business_desc,
+                business_scenario=business_scenario,
+                main_sop_markdown=main_sop_markdown,
+                clarification_answers_text=clarification_answers_text,
+                step5_deep_research_results=step5_deep_research_results,
                 private_knowledge_snippet=private_knowledge_snippet,
+                user_profile_snippet=user_profile_snippet,
+                primary_language=primary_language,
+                supported_languages=supported_languages,
+                existing_glossary_names=existing_glossary_names,
                 global_texts=global_texts,
+                guideline_quality_policy=guideline_quality_policy,
                 orchestrator=orchestrator,
             )
 
@@ -1275,6 +1757,7 @@ async def step5_branch_sop_parallel_handler(context: Dict[str, Any], orchestrato
             "node_count": len(outputs),
             "parallel_limit": max_parallel,
             "skipped_by_model_count": len(skipped_by_model),
+            "removed_vague_guidelines_count": sum(getattr(o, "removed_vague_guidelines_count", 0) for o in outputs),
             "skipped_by_model": skipped_by_model,
             "private_knowledge_enabled": bool(context.get("private_knowledge_enabled", False)),
             "private_knowledge_used": bool(private_knowledge_snippet),

@@ -7,10 +7,33 @@ from typing import Dict, Any, List
 from json_repair import repair_json
 from pathlib import Path
 from .base_agent import BaseAgent
+from ..utils.business_context import apply_business_placeholders, scenario_block_markdown
+from ..utils.prefetched_research import (
+    ANTI_REACT_PLACEHOLDER_GUARD,
+    truncate_research_text,
+)
 
 # Step2 ReAct 解析失败时的重试次数（含首次共 N 次）
 _REACT_TASK_BREAKDOWN_MAX_ATTEMPTS = 3
 _REACT_RETRY_DELAY_SEC = 2.0
+
+
+def coordinator_artifact_basenames(context: dict | None) -> tuple[str, str]:
+    """Coordinator 落盘主文件名（不含扩展名）：与当前管道 step_num 对齐。
+
+    - 传入 step_num 时：``step{N}_react_conversation_log``、``step{N}_task_breakdown``
+      （例如 Step1 目录下为 step1_*，避免与旧 step2/step3 前缀混淆）
+    - 未传 step_num 时：保持历史兼容 ``step2_react_conversation_log``、``step3_task_breakdown``
+    """
+    ctx = context or {}
+    sn = ctx.get("step_num")
+    if sn is not None:
+        try:
+            n = int(sn)
+            return (f"step{n}_react_conversation_log", f"step{n}_task_breakdown")
+        except (TypeError, ValueError):
+            pass
+    return ("step2_react_conversation_log", "step3_task_breakdown")
 
 
 class CoordinatorAgent(BaseAgent):
@@ -74,26 +97,36 @@ class CoordinatorAgent(BaseAgent):
             return None
         return self._parse_task_breakdown_from_text(fixed)
 
-    def _build_deep_research_brief(self, business_desc: str) -> str:
+    def _build_deep_research_brief(self, business_desc: str, business_scenario: str = "") -> str:
         template = (self.task_prompts or {}).get("deep_research_brief_template", "")
         if template:
-            return template.replace("{business_desc}", str(business_desc))
+            return apply_business_placeholders(
+                template,
+                business_desc=str(business_desc),
+                business_scenario=business_scenario,
+            )
+        extra = ""
+        bs = (business_scenario or "").strip()
+        if bs:
+            extra = f" 具体业务场景={bs}"
         return (
             "请围绕该业务场景输出任务分解研究报告，覆盖：主流程阶段划分、"
             "关键规则约束、边缘场景信号、工具边界与依赖。"
-            f" 业务描述={business_desc}"
+            f" 业务描述={business_desc}{extra}"
         )
 
     async def _fallback_template_fill_task_breakdown(
         self,
         business_desc: str,
         context: Dict[str, Any],
+        business_scenario: str = "",
     ) -> Dict[str, Any] | None:
         prompt = (
             "你需要按固定JSON模板填充字段并决定数组数量。\n"
             "要求：components 4-7 个、implementation_phases 2-4 个、risk_mitigation 3-6 个；"
             "combination_matrix 至少 12 条；仅输出 JSON。\n"
-            f"业务描述: {business_desc}\n\n"
+            f"业务描述: {business_desc}\n"
+            f"{scenario_block_markdown(business_scenario)}\n\n"
             "JSON模板:\n"
             "{\n"
             '  "summary": {"title":"", "vision":"", "mvp_focus":""},\n'
@@ -141,6 +174,7 @@ class CoordinatorAgent(BaseAgent):
         
         # 提取上下文信息
         business_desc = context.get("business_desc", "")
+        business_scenario = context.get("business_scenario", "") or ""
         step1_questions = context.get("step1_questions", [])
         step2_expert_opinions = context.get("step2_expert_opinions", [])
         step2_user_concerns = context.get("step2_user_concerns", [])
@@ -148,7 +182,8 @@ class CoordinatorAgent(BaseAgent):
         step2_debate_transcript = context.get("step2_debate_transcript", "")  # 新增：辩论记录
         mock_mode = context.get("mock_mode", True)
         output_dir = Path(context.get("output_dir", "./output/step3"))
-        
+        react_log_basename, task_breakdown_basename = coordinator_artifact_basenames(context)
+
         # 确保输出目录存在
         output_dir.mkdir(parents=True, exist_ok=True)
         
@@ -175,26 +210,31 @@ class CoordinatorAgent(BaseAgent):
                 step2_requirement_defense,
                 step2_debate_transcript,
                 output_dir,
-                mock_mode=mock_mode
+                mock_mode=mock_mode,
+                business_scenario=business_scenario,
+                prefetched_deep_research=str(context.get("deep_research_results") or ""),
+                react_log_basename=react_log_basename,
             )
-        
+
+        output_file = output_dir / f"{task_breakdown_basename}.md"
+        json_file = output_dir / f"{task_breakdown_basename}.json"
+
         # 格式化为 Markdown
         markdown_content = self._format_task_breakdown_to_markdown(task_breakdown)
-        
+
         # 写入文件
-        output_file = output_dir / "step3_task_breakdown.md"
         with open(output_file, 'w', encoding='utf-8') as f:
             f.write(markdown_content)
-        
+
         self.logger.info(f"Task breakdown written to {output_file}")
-        
+
         # 同时保存为 JSON 格式
-        json_file = output_dir / "step3_task_breakdown.json"
         if self.json_validator:
             self.json_validator.save_json(
                 {
                     "task_breakdown": task_breakdown,
                     "business_desc": business_desc,
+                    "business_scenario": business_scenario,
                     "input_summary": {
                         "step1_question_count": len(step1_questions),
                         "step2_expert_opinion_count": len(step2_expert_opinions),
@@ -204,13 +244,16 @@ class CoordinatorAgent(BaseAgent):
                 str(json_file)
             )
             self.logger.info(f"Task breakdown saved to {json_file}")
-        
+        output_files: List[str] = [str(output_file), str(json_file)]
+
         return {
             "task_breakdown": task_breakdown,
-            "output_files": [str(output_file), str(json_file)],
+            "output_files": output_files,
             "metadata": {
                 "component_count": len(task_breakdown.get("components", [])),
                 "mock_mode": mock_mode,
+                "task_breakdown_basename": task_breakdown_basename,
+                "react_log_basename": react_log_basename,
             }
         }
     
@@ -446,41 +489,39 @@ class CoordinatorAgent(BaseAgent):
         step2_debate_transcript: str = "",
         output_dir: Path = None,
         mock_mode: bool = True,
+        business_scenario: str = "",
+        prefetched_deep_research: str = "",
+        react_log_basename: str = "step2_react_conversation_log",
     ) -> Dict[str, Any]:
-        """使用 ReAct 生成任务分解方案（整合多方意见和复杂决策）
-        
-        Args:
-            business_desc: 业务描述
-            step1_questions: Step 1 生成的澄清问题
-            step2_expert_opinions: Step 2 专家意见
-            step2_user_concerns: Step 2 用户关切
-            step2_requirement_defense: Step 2 需求辩护
-            step2_debate_transcript: Step 2 辩论记录
-            output_dir: 输出目录，用于保存对话记录
-            mock_mode: 是否允许降级到 mock 模式
-            
-        Returns:
-            任务分解方案
-            
-        Raises:
-            RuntimeError: 当 real 模式下解析失败且不允许降级时
-        """
-        self.logger.info("Generating task breakdown with ReAct (integrating multi-party opinions)")
-        
+        """使用 ReAct 或（Step2 已预取 DR 时）直连 LLM 生成任务分解方案。"""
+        self.logger.info("Generating task breakdown with LLM / ReAct (integrating multi-party opinions)")
+
+        use_prefetched = bool((prefetched_deep_research or "").strip())
+
         # 检查 Deep Research 是否已进入降级模式
         is_fallback_mode = (
-            self.deep_research_tool is not None and 
-            hasattr(self.deep_research_tool, 'is_fallback_mode') and 
-            self.deep_research_tool.is_fallback_mode()
+            self.deep_research_tool is not None
+            and hasattr(self.deep_research_tool, "is_fallback_mode")
+            and self.deep_research_tool.is_fallback_mode()
         )
-        
-        # 强制调用 Deep Research 获取行业最佳实践（除非已降级）
+
+        # Step2 已跑过 Tavily 时：不再在 Coordinator 内二次检索，避免 ReAct 重复工具调用与占位输出
         deep_research_results = ""
-        if self.deep_research_tool and not is_fallback_mode:
+        if use_prefetched:
+            deep_research_results = truncate_research_text(prefetched_deep_research)
+            self.logger.info(
+                "使用 Step2 预取的 Deep Research（{} chars，已按规则截断）；"
+                "跳过 Coordinator 内二次 Tavily；任务分解走直连 LLM。",
+                len(deep_research_results),
+            )
+        elif self.deep_research_tool and not is_fallback_mode:
             try:
                 self.logger.info("[强制调用] Deep Research 搜索行业任务分解最佳实践...")
                 business_desc_for_query = " ".join((business_desc or "").split())
-                research_query = self._build_deep_research_brief(business_desc_for_query)
+                research_query = self._build_deep_research_brief(
+                    business_desc_for_query,
+                    business_scenario,
+                )
                 deep_research_results = await self.deep_research_tool.search(
                     research_query,
                     audit_output_dir=str(output_dir) if output_dir else None,
@@ -516,7 +557,11 @@ class CoordinatorAgent(BaseAgent):
         prompt_template = self.task_prompts.get("llm_task_breakdown", "")
         if prompt_template:
             # 使用字符串替换而不是 format_map，避免 JSON 中的花括号被误解析
-            react_prompt = prompt_template.replace("{business_desc}", business_desc)
+            react_prompt = apply_business_placeholders(
+                prompt_template,
+                business_desc=business_desc,
+                business_scenario=business_scenario,
+            )
             react_prompt = react_prompt.replace("{step1_questions}", str(step1_questions))
             react_prompt = react_prompt.replace("{step2_expert_opinions}", str(step2_expert_opinions))
             react_prompt = react_prompt.replace("{step2_user_concerns}", str(step2_user_concerns))
@@ -532,22 +577,144 @@ class CoordinatorAgent(BaseAgent):
                 step2_requirement_defense=step2_requirement_defense,
                 step2_debate_transcript=step2_debate_transcript,
                 deep_research_results=deep_research_results,
+                business_scenario=business_scenario,
             )
         
-        react_guard = (
-            "\n\n【执行流程约束（必须遵守）】\n"
-            f"1) 深度研究必须先调用 deep_research，query 使用：{self._build_deep_research_brief(business_desc)}\n"
-            "2) deep_research 返回的是 markdown 研究文本，不要把该结果当 JSON 解析；\n"
-            "3) 基于研究文本与任务要求输出 Parlant JSON；\n"
-            "4) 解析失败时只允许 1 次 json 修复（json_repair + 一次LLM修复）。\n"
-        )
-
-        # 使用 ReActAgent 进行多轮整合和决策（失败则重试，再失败则走无 DR 的 LLM fallback）
         invalid_patterns = [
             "interrupted me",
             "what can i do for you",
             "i noticed that you",
         ]
+
+        # Step2 已注入检索：避免 ReAct 再调 deep_research（易触发长上下文与英语占位输出）
+        if use_prefetched:
+            react_guard_pf = (
+                "\n\n【执行流程约束】\n"
+                "上文「Deep Research 行业研究结果」已由 Step2 检索并注入，**禁止再调用 deep_research 工具**。\n"
+                "请直接基于该证据与业务材料输出任务分解 JSON（含 summary、components、implementation_phases、"
+                "risk_mitigation、combination_matrix）。\n"
+                "仅输出 JSON 本体。\n"
+                + ANTI_REACT_PLACEHOLDER_GUARD
+            )
+            last_err_pf: Exception | None = None
+            final_response_pf = ""
+            for attempt in range(_REACT_TASK_BREAKDOWN_MAX_ATTEMPTS):
+                self.logger.info(
+                    "任务分解（Step2 预取 DR + 直连 LLM）第 {}/{} 次",
+                    attempt + 1,
+                    _REACT_TASK_BREAKDOWN_MAX_ATTEMPTS,
+                )
+                response = await self.call_llm(react_prompt + react_guard_pf, {})
+                final_response_pf = response
+                try:
+                    if any(pattern in response.lower() for pattern in invalid_patterns):
+                        self.logger.warning(
+                            "直连 LLM 返回疑似占位话术。预览: {!r}",
+                            response[:500],
+                        )
+                        raise ValueError(f"Invalid LLM response: {response[:200]}")
+                    task_breakdown = self._parse_task_breakdown_from_text(response)
+                    if task_breakdown is None:
+                        task_breakdown = await self._fix_task_breakdown_json_once(
+                            response,
+                            {"mock_mode": mock_mode},
+                        )
+                    if task_breakdown is None:
+                        raise ValueError("Expected dict task_breakdown after parse+llm-fix")
+                    self.logger.info(
+                        "Successfully generated task breakdown with Step2-prefetched Deep Research (direct LLM)",
+                    )
+                    if output_dir:
+                        react_log_file = output_dir / f"{react_log_basename}.md"
+                        with open(react_log_file, "w", encoding="utf-8") as f:
+                            f.write("# Step 2: 任务分解（Step2 预取 DR + 直连 LLM）\n\n")
+                            f.write("## 输入 Prompt（节选）\n\n```\n")
+                            f.write(
+                                react_prompt[:2000] + "...\n"
+                                if len(react_prompt) > 2000
+                                else react_prompt,
+                            )
+                            f.write("\n```\n\n")
+                            f.write(f"## LLM 响应（成功，第 {attempt + 1} 次尝试）\n\n```\n")
+                            f.write(response)
+                            f.write("\n```\n")
+                        self.logger.info("任务分解对话记录已保存: {}", react_log_file)
+                    return task_breakdown
+                except Exception as e:
+                    last_err_pf = e
+                    self.logger.warning(
+                        "预取 DR + 直连 LLM 解析未成功（尝试 {}/{}）：{}",
+                        attempt + 1,
+                        _REACT_TASK_BREAKDOWN_MAX_ATTEMPTS,
+                        e,
+                    )
+                    if attempt + 1 < _REACT_TASK_BREAKDOWN_MAX_ATTEMPTS:
+                        await asyncio.sleep(_REACT_RETRY_DELAY_SEC)
+                        continue
+                    break
+
+            if output_dir and final_response_pf:
+                react_log_file = output_dir / f"{react_log_basename}.md"
+                with open(react_log_file, "w", encoding="utf-8") as f:
+                    f.write("# Step 2: 任务分解（预取 DR + 直连 LLM，末次失败）\n\n```\n")
+                    f.write(final_response_pf)
+                    f.write("\n```\n")
+                self.logger.info("预取路径对话记录已保存（失败末次）: {}", react_log_file)
+
+            if not mock_mode:
+                self.logger.warning(
+                    "预取 DR 直连 LLM 在 {} 次尝试后仍失败，携带 DR 文本走无 ReAct 兜底。末次错误: {}",
+                    _REACT_TASK_BREAKDOWN_MAX_ATTEMPTS,
+                    last_err_pf,
+                )
+                no_dr = await self._generate_task_breakdown_without_deep_research(
+                    business_desc,
+                    step1_questions,
+                    step2_expert_opinions,
+                    step2_user_concerns,
+                    step2_requirement_defense,
+                    step2_debate_transcript,
+                    output_dir,
+                    business_scenario=business_scenario,
+                    deep_research_override=deep_research_results,
+                    react_log_basename=react_log_basename,
+                )
+                if isinstance(no_dr, dict):
+                    return no_dr
+                templ = await self._fallback_template_fill_task_breakdown(
+                    business_desc,
+                    {"mock_mode": False},
+                    business_scenario=business_scenario,
+                )
+                if isinstance(templ, dict):
+                    return templ
+                raise RuntimeError("CoordinatorAgent：预取 DR 路径与模板填充均失败。")
+
+            templ = await self._fallback_template_fill_task_breakdown(
+                business_desc,
+                {"mock_mode": True},
+                business_scenario=business_scenario,
+            )
+            if isinstance(templ, dict):
+                return templ
+            return self._generate_mock_task_breakdown_default(
+                business_desc,
+                step1_questions,
+                step2_expert_opinions,
+                step2_user_concerns,
+                step2_requirement_defense,
+            )
+
+        react_guard = (
+            "\n\n【执行流程约束（必须遵守）】\n"
+            f"1) 深度研究必须先调用 deep_research，query 使用：{self._build_deep_research_brief(business_desc, business_scenario)}\n"
+            "2) deep_research 返回的是 markdown 研究文本，不要把该结果当 JSON 解析；\n"
+            "3) 基于研究文本与任务要求输出 Parlant JSON；\n"
+            "4) 解析失败时只允许 1 次 json 修复（json_repair + 一次LLM修复）。\n"
+            + ANTI_REACT_PLACEHOLDER_GUARD
+        )
+
+        # 无 Step2 预取时：仍可用 ReAct + 工具（例如单独调试 Coordinator）
         last_err: Exception | None = None
         final_response = ""
 
@@ -585,7 +752,7 @@ class CoordinatorAgent(BaseAgent):
                 self.logger.info("Successfully generated task breakdown with ReAct")
 
                 if output_dir:
-                    react_log_file = output_dir / "step2_react_conversation_log.md"
+                    react_log_file = output_dir / f"{react_log_basename}.md"
                     with open(react_log_file, "w", encoding="utf-8") as f:
                         f.write("# Step 2: ReAct Agent 多轮对话记录\n\n")
                         f.write("## 输入 Prompt\n\n")
@@ -619,7 +786,7 @@ class CoordinatorAgent(BaseAgent):
 
         # 所有 ReAct 尝试失败：落盘最后一次响应，再按模式降级
         if output_dir and final_response:
-            react_log_file = output_dir / "step2_react_conversation_log.md"
+            react_log_file = output_dir / f"{react_log_basename}.md"
             with open(react_log_file, "w", encoding="utf-8") as f:
                 f.write("# Step 2: ReAct Agent 多轮对话记录\n\n")
                 f.write("## 输入 Prompt\n\n")
@@ -650,12 +817,16 @@ class CoordinatorAgent(BaseAgent):
                 step2_requirement_defense,
                 step2_debate_transcript,
                 output_dir,
+                business_scenario=business_scenario,
+                deep_research_override=None,
+                react_log_basename=react_log_basename,
             )
             if isinstance(no_dr, dict):
                 return no_dr
             templ = await self._fallback_template_fill_task_breakdown(
                 business_desc,
                 {"mock_mode": False},
+                business_scenario=business_scenario,
             )
             if isinstance(templ, dict):
                 return templ
@@ -665,6 +836,7 @@ class CoordinatorAgent(BaseAgent):
         templ = await self._fallback_template_fill_task_breakdown(
             business_desc,
             {"mock_mode": True},
+            business_scenario=business_scenario,
         )
         if isinstance(templ, dict):
             return templ
@@ -683,7 +855,8 @@ class CoordinatorAgent(BaseAgent):
                                 step2_user_concerns: List[Dict] = [],
                                 step2_requirement_defense: List[Dict] = [],
                                 step2_debate_transcript: str = "",
-                                deep_research_results: str = "") -> str:
+                                deep_research_results: str = "",
+                                business_scenario: str = "") -> str:
         """获取默认 LLM 提示词（配置降级保护）
 
         注意：提示词应从配置文件加载，此方法仅在配置缺失时作为降级保护
@@ -692,7 +865,11 @@ class CoordinatorAgent(BaseAgent):
         prompt_template = self.task_prompts.get('llm_task_breakdown', '')
         if prompt_template:
             # 使用字符串替换而不是 format_map，避免 JSON 中的花括号被误解析
-            react_prompt = prompt_template.replace("{business_desc}", business_desc)
+            react_prompt = apply_business_placeholders(
+                prompt_template,
+                business_desc=business_desc,
+                business_scenario=business_scenario,
+            )
             react_prompt = react_prompt.replace("{step1_questions}", str(step1_questions))
             react_prompt = react_prompt.replace("{step2_expert_opinions}", str(step2_expert_opinions))
             react_prompt = react_prompt.replace("{step2_user_concerns}", str(step2_user_concerns))
@@ -708,6 +885,8 @@ class CoordinatorAgent(BaseAgent):
 ## 业务描述
 {business_desc}
 
+{scenario_block_markdown(business_scenario)}
+
 ## Deep Research 行业研究结果
 {deep_research_results[:500] if deep_research_results else "暂无"}
 
@@ -720,7 +899,10 @@ class CoordinatorAgent(BaseAgent):
                                                               step2_user_concerns: List[Dict],
                                                               step2_requirement_defense: List[Dict],
                                                               step2_debate_transcript: str,
-                                                              output_dir: Path) -> dict:
+                                                              output_dir: Path,
+                                                              business_scenario: str = "",
+                                                              deep_research_override: str | None = None,
+                                                              react_log_basename: str = "step2_react_conversation_log") -> dict:
         """不使用 Deep Research，仅依靠模型自身知识生成任务分解方案（Real 模式降级用）
         
         Args:
@@ -735,16 +917,22 @@ class CoordinatorAgent(BaseAgent):
         Returns:
             任务分解方案
         """
-        self.logger.info("Generating task breakdown WITHOUT Deep Research, using model's own knowledge")
-        
-        # 构建提示词，不包含 Deep Research 结果
+        self.logger.info("Generating task breakdown WITHOUT Deep Research tool calls (may still inject prefetched text)")
+        if (deep_research_override or "").strip():
+            dr_block = truncate_research_text(deep_research_override)
+        else:
+            dr_block = "[Deep Research 不可用，使用模型自身知识]"
+
+        # 构建提示词；若传入 override，则保留检索证据，仅跳过工具链
         react_prompt = f"""你是一名高级任务规划 Agent，负责生成任务分解方案。
 
 ## 业务描述
 {business_desc}
 
+{scenario_block_markdown(business_scenario)}
+
 ## Deep Research 行业研究结果
-[Deep Research 不可用，使用模型自身知识]
+{dr_block}
 
 ## 需求澄清问题
 {step1_questions}
@@ -758,13 +946,14 @@ class CoordinatorAgent(BaseAgent):
 {step2_debate_transcript}
 
 请基于你的内部知识生成包含 summary、components、implementation_phases、risk_mitigation、combination_matrix 的 JSON 格式任务分解方案。不要输出任何解释性文字，只返回 JSON。"""
-        
+        react_prompt = react_prompt + ANTI_REACT_PLACEHOLDER_GUARD
+
         # 使用 LLM 直接生成（不使用 ReActAgent，避免调用 Deep Research 工具）
         response = await self.call_llm(react_prompt, {})
         
         # 保存对话记录
         if output_dir:
-            react_log_file = output_dir / "step2_react_conversation_log_no_dr.md"
+            react_log_file = output_dir / f"{react_log_basename}_no_dr.md"
             with open(react_log_file, 'w', encoding='utf-8') as f:
                 f.write("# Step 2: LLM 对话记录（无 Deep Research）\n\n")
                 f.write("## 输入 Prompt\n\n")
@@ -794,6 +983,7 @@ class CoordinatorAgent(BaseAgent):
             templ = await self._fallback_template_fill_task_breakdown(
                 business_desc,
                 {"mock_mode": False},
+                business_scenario=business_scenario,
             )
             if isinstance(templ, dict):
                 return templ

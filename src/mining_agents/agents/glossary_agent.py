@@ -5,6 +5,8 @@ from pathlib import Path
 from json_repair import repair_json
 from typing import Dict, Any, List
 from .base_agent import BaseAgent
+from ..utils.business_context import apply_business_placeholders, placeholder_business_scenario
+from ..utils.prefetched_research import ANTI_REACT_PLACEHOLDER_GUARD, truncate_research_text
 
 
 class GlossaryAgent(BaseAgent):
@@ -68,6 +70,7 @@ class GlossaryAgent(BaseAgent):
             "\n\n### 输出要求（兜底轮次）\n"
             "仅输出 JSON：可为术语对象数组，或包含 terms/agent_id 等字段的对象；"
             "不要使用 Markdown 代码围栏，不要添加解释性文字。"
+            + ANTI_REACT_PLACEHOLDER_GUARD
         )
         self.logger.info("GlossaryAgent：尝试直连 LLM（无工具）兜底生成术语表")
         response = await self.call_llm(react_prompt + tighten, context)
@@ -92,16 +95,21 @@ class GlossaryAgent(BaseAgent):
         core_goal = context.get("core_goal", business_desc[:200] if business_desc else "")
         industry = context.get("industry", "通用")
         if template:
+            t = apply_business_placeholders(
+                template,
+                business_desc=str(business_desc),
+                business_scenario=context.get("business_scenario"),
+            )
             return (
-                template.replace("{task}", str(task))
-                .replace("{business_desc}", str(business_desc))
+                t.replace("{task}", str(task))
                 .replace("{core_goal}", str(core_goal))
                 .replace("{industry}", str(industry))
             )
+        bs = placeholder_business_scenario(context.get("business_scenario"))
         return (
             "请围绕该业务场景输出术语研究报告，覆盖：核心业务术语、用户常用表达、"
             "同义词、易混淆词、合规相关术语。"
-            f" 业务描述={business_desc}；核心目标={core_goal}；行业={industry}"
+            f" 业务描述={business_desc}；具体业务场景={bs}；核心目标={core_goal}；行业={industry}"
         )
 
     async def _fallback_template_fill_glossary(self, task: str, context: Dict[str, Any]):
@@ -278,6 +286,7 @@ class GlossaryAgent(BaseAgent):
         fmt_vars = {
             "task": task,
             "business_desc": business_desc,
+            "business_scenario": placeholder_business_scenario(context.get("business_scenario")),
             "step2_atomic_tasks": step2_atomic_tasks,
             "step1_structured_requirements": step1_structured_requirements,
             "glossary_name": context.get("glossary_name", "default"),
@@ -305,10 +314,29 @@ class GlossaryAgent(BaseAgent):
             "3) 再基于研究证据输出 parlant 术语 JSON；\n"
             "4) 最终输出前可调用 json_validator 做结构校验；\n"
             "5) 最终回答必须是 JSON 本体，不要附带说明。\n"
+            + ANTI_REACT_PLACEHOLDER_GUARD
         )
-        
-        # 使用 ReActAgent 进行术语提取和验证
-        response = await self.call_react_agent(react_prompt + react_guard, context)
+
+        prefetched_dr = (context.get("deep_research_results") or "").strip()
+        if prefetched_dr:
+            dr_text = truncate_research_text(prefetched_dr)
+            react_prompt = (
+                f"{react_prompt}\n\n"
+                f"## Deep Research 行业研究结果（Step2 已预取，禁止再调用 deep_research 工具）\n\n{dr_text}"
+            )
+            react_guard_pf = (
+                "\n\n【执行流程约束】\n"
+                "检索证据已在上方。**禁止调用 deep_research**。\n"
+                "请输出术语 JSON。\n"
+                + ANTI_REACT_PLACEHOLDER_GUARD
+            )
+            self.logger.info(
+                "GlossaryAgent：使用 Step2 预取 Deep Research（{} chars），直连 LLM，跳过 ReAct 工具调用",
+                len(dr_text),
+            )
+            response = await self.call_llm(react_prompt + react_guard_pf, context)
+        else:
+            response = await self.call_react_agent(react_prompt + react_guard, context)
 
         if self._react_response_is_invalid(response):
             self.logger.warning(

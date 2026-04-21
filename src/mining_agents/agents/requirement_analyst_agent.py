@@ -47,6 +47,64 @@ def _extract_json_array_string_from_llm_response(raw: str) -> str:
     return s
 
 
+def _extract_main_sop_nodes(main_sop_markdown: str) -> List[Dict[str, str]]:
+    """从 main_sop.md 提取节点（标题、node_name、node_id）。"""
+    text = (main_sop_markdown or "").strip()
+    if not text:
+        return []
+    lines = [ln.rstrip() for ln in text.splitlines()]
+    nodes: List[Dict[str, str]] = []
+    current_title = ""
+    current_node_name = ""
+    current_node_id = ""
+    for line in lines:
+        s = line.strip()
+        if s.startswith("## "):
+            if current_node_id:
+                nodes.append(
+                    {
+                        "title": current_title.strip(),
+                        "node_name": current_node_name.strip(),
+                        "node_id": current_node_id.strip(),
+                    }
+                )
+            current_title = s[3:].strip()
+            current_node_name = ""
+            current_node_id = ""
+            continue
+        if s.startswith("- node_name:"):
+            current_node_name = s.split(":", 1)[1].strip()
+            continue
+        if s.startswith("- node_id:"):
+            raw = s.split(":", 1)[1].strip()
+            current_node_id = raw.strip("`").strip()
+            continue
+    if current_node_id:
+        nodes.append(
+            {
+                "title": current_title.strip(),
+                "node_name": current_node_name.strip(),
+                "node_id": current_node_id.strip(),
+            }
+        )
+    return [n for n in nodes if n.get("node_id")]
+
+
+def _extract_chinese_terms(text: str) -> List[str]:
+    return re.findall(r"[\u4e00-\u9fff]{2,}", text or "")
+
+
+def _extract_relevance_terms(*texts: str, limit: int = 12) -> List[str]:
+    terms: List[str] = []
+    for t in texts:
+        for m in _extract_chinese_terms(t):
+            if m not in terms and len(m) >= 2:
+                terms.append(m)
+            if len(terms) >= limit:
+                return terms
+    return terms
+
+
 class RequirementAnalystAgent(BaseAgent):
     """需求分析 Agent - 负责需求澄清和问题生成
     
@@ -107,6 +165,7 @@ class RequirementAnalystAgent(BaseAgent):
         
         # 提取上下文信息
         business_desc = context.get("business_desc", "")
+        business_scenario = context.get("business_scenario", "")
         mock_mode = context.get("mock_mode", True)
         output_dir = Path(context.get("output_dir", "./output/step1"))
         
@@ -134,17 +193,22 @@ class RequirementAnalystAgent(BaseAgent):
         markdown_content = self._format_questions_to_markdown(questions)
         
         # 写入文件
-        output_file = output_dir / "step1_clarification_questions.md"
+        output_file = output_dir / "step2_clarification_questions.md"
         with open(output_file, 'w', encoding='utf-8') as f:
             f.write(markdown_content)
         
         self.logger.info(f"Questions written to {output_file}")
         
         # 同时保存为 JSON 格式（便于后续处理）
-        json_file = output_dir / "step1_questions.json"
+        json_file = output_dir / "step2_questions.json"
         if self.json_validator:
             self.json_validator.save_json(
-                {"questions": questions, "business_desc": business_desc},
+                {
+                    "questions": questions,
+                    "business_desc": business_desc,
+                    "business_scenario": business_scenario,
+                    "step1_main_sop_file": context.get("step1_main_sop_file", ""),
+                },
                 str(json_file)
             )
             self.logger.info(f"Questions saved to {json_file}")
@@ -156,6 +220,7 @@ class RequirementAnalystAgent(BaseAgent):
                 "question_count": len(questions),
                 "mock_mode": mock_mode,
                 "business_desc_length": len(business_desc),
+                "business_scenario_length": len(business_scenario or ""),
             }
         }
 
@@ -163,18 +228,52 @@ class RequirementAnalystAgent(BaseAgent):
         """使用基础 ChatModel 生成问题（强制 JSON-only 输出）。"""
         data_agent_results = context.get("data_agent_results", {}) or {}
         research_results = context.get("research_results", {}) or {}
+        main_sop_markdown = (context.get("main_sop_markdown") or "").strip()
+        explicit_sop_param = (context.get("step1_main_sop_file") or "").strip()
+        seed_nodes = context.get("main_sop_nodes_seed") or []
+        main_sop_nodes = [n for n in seed_nodes if isinstance(n, dict) and n.get("node_id")] or _extract_main_sop_nodes(main_sop_markdown)
 
         # 注意：不要直接复用 YAML 中包含 `{}` 的模板做 str.format（会触发 KeyError）。
         import json as _json
+        bs = (context.get("business_scenario") or "").strip()
+        scenario_section = (
+            f"## 具体业务场景（人工提供，可选）\n{bs}\n\n"
+            if bs
+            else ""
+        )
+        explicit_sop_section = (
+            "## 显式传入参数 step1_main_sop_file（原始入参）\n"
+            f"{explicit_sop_param[:4000]}\n\n"
+            if explicit_sop_param
+            else ""
+        )
+        main_sop_section = (
+            "## Step1 人工确认后的主SOP（必须优先参考）\n"
+            f"{main_sop_markdown[:4000]}\n\n"
+            if main_sop_markdown
+            else "## Step1 人工确认后的主SOP（必须优先参考）\n（未提供）\n\n"
+        )
+        node_outline_section = (
+            "## Step1 节点清单（用于强约束）\n"
+            f"{_json.dumps(main_sop_nodes, ensure_ascii=False)}\n\n"
+            if main_sop_nodes
+            else ""
+        )
         prompt = (
             "你是一名专业的需求分析师。请基于以下信息，生成待澄清问题清单。\n\n"
             "## 业务描述（人工提供）\n"
             f"{business_desc}\n\n"
+            f"{scenario_section}"
+            f"{explicit_sop_section}"
+            f"{main_sop_section}"
+            f"{node_outline_section}"
             "## Data Agent 分析结果（如有）\n"
             f"{_json.dumps(data_agent_results, ensure_ascii=False)}\n\n"
             "## 行业研究结果（如有）\n"
             f"{_json.dumps(research_results, ensure_ascii=False)}\n\n"
-            "请生成 5-8 个待澄清问题，覆盖：目标用户、核心流程、术语表、集成需求、合规要求。\n\n"
+            "请生成 5-8 个待澄清问题，覆盖：目标用户、核心流程、术语表、集成需求、合规要求。\n"
+            "问题必须与 Step1 主SOP节点直接相关，优先追问节点边界、节点间流转条件、节点输入输出信息。\n"
+            "每个问题必须明确引用至少一个 node_id（如 node_001），且必须包含 business_desc 或 business_scenario 中的业务词汇（如保险/外呼/挽留/合规等），禁止通用问题。\n\n"
             "【严格输出要求】\n"
             "1) 只输出 JSON 数组本体（以 '[' 开头，以 ']' 结尾），不要输出任何解释、思考、markdown、代码块标记。\n"
             "2) 数组元素为对象，字段仅包含：id, question, category, priority, rationale。\n"
@@ -265,7 +364,93 @@ class RequirementAnalystAgent(BaseAgent):
             except Exception:
                 pass
             raise ValueError("LLM output parsed but contains no valid questions")
+
+        # 兜底：若问题与 Step1 节点或业务上下文弱相关，则改用确定性模板问题
+        if main_sop_nodes:
+            node_ids = [str(n.get("node_id", "")).strip() for n in main_sop_nodes if n.get("node_id")]
+            relevance_terms = _extract_relevance_terms(
+                business_desc,
+                bs,
+                explicit_sop_param,
+                main_sop_markdown,
+            )
+            node_id_hits = sum(
+                1
+                for q in cleaned
+                if any(nid and nid in str(q.get("question", "")) for nid in node_ids)
+            )
+            node_name_hits = 0
+            business_term_hits = 0
+            for q in cleaned:
+                qq = str(q.get("question", ""))
+                if any(t and t in qq for t in relevance_terms[:8]):
+                    business_term_hits += 1
+                matched = False
+                for node in main_sop_nodes:
+                    nid = str(node.get("node_id", "")).strip()
+                    if not nid or nid not in qq:
+                        continue
+                    terms = _extract_chinese_terms(str(node.get("node_name", "")))
+                    if any(t in qq for t in terms):
+                        matched = True
+                        break
+                if matched:
+                    node_name_hits += 1
+
+            min_required = max(3, min(5, len(main_sop_nodes)))
+            if node_id_hits < min_required or node_name_hits < min_required or business_term_hits < min_required:
+                self.logger.warning(
+                    "Generated questions are weakly related (node_id_hits={}, node_name_hits={}, business_term_hits={}); fallback to SOP-aligned template questions.",
+                    node_id_hits,
+                    node_name_hits,
+                    business_term_hits,
+                )
+                cleaned = self._build_sop_aligned_questions(
+                    main_sop_nodes,
+                    business_desc=business_desc,
+                    business_scenario=bs,
+                )
         return cleaned
+
+    def _build_sop_aligned_questions(
+        self,
+        main_sop_nodes: List[Dict[str, str]],
+        *,
+        business_desc: str = "",
+        business_scenario: str = "",
+    ) -> List[Dict[str, str]]:
+        """基于 Step1 main_sop 节点生成强绑定澄清问题（确定性兜底）。"""
+        questions: List[Dict[str, str]] = []
+        terms = _extract_relevance_terms(business_desc, business_scenario)
+        domain_hint = "、".join(terms[:4]) if terms else "当前业务场景"
+        for idx, node in enumerate(main_sop_nodes, start=1):
+            node_id = str(node.get("node_id", "")).strip()
+            node_name = str(node.get("node_name", "")).strip() or str(node.get("title", "")).strip()
+            if not node_id:
+                continue
+            questions.append(
+                {
+                    "id": f"q{len(questions) + 1}",
+                    "question": f"{node_id}（{node_name}）在{domain_hint}下的可判定完成标准是什么？请给出可观测判定信号与失败处理方式。",
+                    "category": "Journey",
+                    "priority": "high",
+                    "rationale": f"该问题用于明确 {node_id} 的退出判定，确保主流程节点可执行、可验收。",
+                }
+            )
+            if idx < len(main_sop_nodes):
+                next_id = str(main_sop_nodes[idx].get("node_id", "")).strip()
+                questions.append(
+                    {
+                        "id": f"q{len(questions) + 1}",
+                        "question": f"{node_id} 到 {next_id} 的流转触发条件与禁止流转条件分别是什么？",
+                        "category": "Journey",
+                        "priority": "high",
+                        "rationale": "用于消除节点边界歧义，避免流程跳转冲突。",
+                    }
+                )
+            if len(questions) >= 8:
+                break
+        return questions[:8]
     
     def _generate_mock_questions(self, business_desc: str) -> List[Dict[str, str]]:
         """生成 Mock 问题（用于测试）

@@ -1,5 +1,7 @@
 from json_repair import repair_json
 from .base_agent import BaseAgent
+from ..utils.business_context import apply_business_placeholders, placeholder_business_scenario
+from ..utils.prefetched_research import ANTI_REACT_PLACEHOLDER_GUARD, truncate_research_text
 
 
 class GlobalRulesAgent(BaseAgent):
@@ -53,6 +55,7 @@ class GlobalRulesAgent(BaseAgent):
             "\n\n### 输出要求（兜底轮次）\n"
             "仅输出一个 JSON 对象，包含业务相关的全局规则与 compatibility_report；"
             "不要使用 Markdown 代码围栏，不要添加任何解释性文字。"
+            + ANTI_REACT_PLACEHOLDER_GUARD
         )
         self.logger.info("GlobalRulesAgent：尝试直连 LLM（无工具）兜底生成规则")
         response = await self.call_llm(react_prompt + tighten, context)
@@ -74,16 +77,21 @@ class GlobalRulesAgent(BaseAgent):
         core_goal = context.get("core_goal", business_desc[:200] if business_desc else "")
         industry = context.get("industry", "通用")
         if template:
+            t = apply_business_placeholders(
+                template,
+                business_desc=str(business_desc),
+                business_scenario=context.get("business_scenario"),
+            )
             return (
-                template.replace("{task}", str(task))
-                .replace("{business_desc}", str(business_desc))
+                t.replace("{task}", str(task))
                 .replace("{core_goal}", str(core_goal))
                 .replace("{industry}", str(industry))
             )
+        bs = placeholder_business_scenario(context.get("business_scenario"))
         return (
             "请围绕该业务场景输出全局规则研究报告，覆盖：合规约束、禁止项、"
             "用户异议/拒绝场景的规则设计、规则优先级与冲突消解。"
-            f" 业务描述={business_desc}；核心目标={core_goal}；行业={industry}"
+            f" 业务描述={business_desc}；具体业务场景={bs}；核心目标={core_goal}；行业={industry}"
         )
 
     async def _fallback_template_fill_rules(self, task: str, context: dict) -> dict | None:
@@ -162,6 +170,8 @@ class GlobalRulesAgent(BaseAgent):
 
         fmt_vars = _SafeDict(
             task=task,
+            business_desc=context.get("business_desc", ""),
+            business_scenario=placeholder_business_scenario(context.get("business_scenario")),
             step1_structured_requirements=context.get('step1_structured_requirements', context.get("structured_requirements", {})),
             step3_guidelines=context.get('step3_guidelines', context.get("journey_files", [])),
             global_constraints=context.get('global_constraints', {}),
@@ -181,10 +191,30 @@ class GlobalRulesAgent(BaseAgent):
             "3) 再基于研究证据输出 parlant 全局规则 JSON；\n"
             "4) 最终输出前可调用 json_validator 做结构校验；\n"
             "5) 最终回答必须是 JSON 本体，不要附带说明。\n"
+            + ANTI_REACT_PLACEHOLDER_GUARD
         )
-        
-        # 使用 ReActAgent 进行规则生成和验证
-        response = await self.call_react_agent(react_prompt + react_guard, context)
+
+        prefetched_dr = (context.get("deep_research_results") or "").strip()
+        if prefetched_dr:
+            dr_text = truncate_research_text(prefetched_dr)
+            react_prompt = (
+                f"{react_prompt}\n\n"
+                f"## Deep Research 行业研究结果（Step2 已预取，禁止再调用 deep_research 工具）\n\n{dr_text}"
+            )
+            react_guard_pf = (
+                "\n\n【执行流程约束】\n"
+                "检索证据已在上方。**禁止调用 deep_research**。\n"
+                "请输出完整 JSON（须同时包含 agent_guidelines 与 agent_observations）。\n"
+                + ANTI_REACT_PLACEHOLDER_GUARD
+            )
+            self.logger.info(
+                "GlobalRulesAgent：使用 Step2 预取 Deep Research（{} chars），改为直连 LLM，跳过 ReAct 工具调用",
+                len(dr_text),
+            )
+            response = await self.call_llm(react_prompt + react_guard_pf, context)
+        else:
+            # 使用 ReActAgent 进行规则生成和验证（无预取时仍可走工具链）
+            response = await self.call_react_agent(react_prompt + react_guard, context)
 
         if self._react_response_is_invalid(response):
             self.logger.warning(

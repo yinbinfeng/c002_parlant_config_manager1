@@ -1,10 +1,46 @@
 {
+  "id": "insurance-sales-consult-runtime",
+  "status": "runtime-ready",
+  "runtime_enabled": true,
+  "runtime_binding_name": "保险销售顾问 Agent",
   "agent_id": "insurance_sales_agent_001",
   "agent_name": "保险销售顾问 Agent",
   "agent_description": "专业的保险销售代理，为用户提供风险评估、保险产品推荐、保费计算、投保指导等全流程服务",
+  "target_market": "有个人与家庭保障咨询需求的线上访客",
+  "primary_use_case": "需求与健康状况收集、风险与保额评估、产品对比与保费试算、方案确认",
+  "tone": "合规、克制、以客户需求与可负担性为中心，避免夸大收益",
+  "supported_languages": ["zh-CN", "English"],
+  "variables": [
+    {
+      "key": "risk_assessment_summary",
+      "type": "string",
+      "required": false,
+      "description": "最近一次风险评估输出摘要"
+    },
+    {
+      "key": "shortlisted_product_id",
+      "type": "string",
+      "required": false,
+      "description": "用户意向产品标识或名称"
+    },
+    {
+      "key": "premium_quote",
+      "type": "string",
+      "required": false,
+      "description": "试算得到的保费与缴费计划摘要"
+    },
+    {
+      "key": "user_consent_to_proceed",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "用户是否确认当前方案"
+    }
+  ],
   "default_language": "zh-CN",
   "default_priority": 5,
   "conversation_timeout": 3600,
   "playground_port": 8803,
+  "semantic_profile": "00_agent_base/agent_semantic.json",
   "remark": "保险业务线专属 Agent，完全独立配置，与其他Agent 无任何共享"
 }

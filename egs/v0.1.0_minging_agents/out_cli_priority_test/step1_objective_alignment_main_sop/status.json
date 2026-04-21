@@ -1,0 +1,24 @@
+{
+  "step_num": 1,
+  "status": "completed",
+  "started_at": "2026-04-14T20:55:01.556454",
+  "completed_at": "2026-04-14T20:55:02.013977",
+  "output_files": [
+    "business_objectives.md",
+    "global_objective.md",
+    "main_sop_backbone.json",
+    "main_sop.md",
+    "step1_sop_confirmation.json",
+    "debate_history.json",
+    "debate_transcript.md"
+  ],
+  "metadata": {
+    "step": 2,
+    "frozen": true,
+    "main_node_count": 6,
+    "sop_confirmation": "auto",
+    "private_knowledge_enabled": false,
+    "private_knowledge_used": false,
+    "private_knowledge_items_count": 0
+  }
+}

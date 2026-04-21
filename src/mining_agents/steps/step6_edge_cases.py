@@ -23,6 +23,7 @@ import re
 
 from ..utils.file_utils import write_json
 from ..utils.logger import logger
+from ..utils.business_context import scenario_block_markdown
 
 
 def _ensure_list(x: Any) -> List[Any]:
@@ -84,7 +85,7 @@ _EDGE_CASE_FEW_SHOT_EXAMPLE = '''
 
 【边缘场景原则】
 - 每个边缘场景代表一个"特定用户行为/意图"，不是"具体话术"
-- 场景数量控制在2-4个
+- 场景数量控制在1-3个
 - trigger_examples必须具体可判定
 - 场景必须与业务特点相关
 - 如果该节点确实没有需要特别处理的边缘场景，请返回空数组[]
@@ -94,8 +95,13 @@ _EDGE_CASE_FEW_SHOT_EXAMPLE = '''
 async def _generate_edge_scenarios_via_agent(
     *,
     business_desc: str,
+    business_scenario: str = "",
     node_name: str,
+    main_sop_markdown: str = "",
+    clarification_answers_text: str = "",
+    deep_research_results: str = "",
     orchestrator,
+    max_edge_cases_per_node: int = 1,
 ) -> List[Dict[str, str]]:
     """通过Agent动态生成边缘场景类型。
     
@@ -112,8 +118,19 @@ async def _generate_edge_scenarios_via_agent(
 ## 业务描述
 {business_desc}
 
+{scenario_block_markdown(business_scenario)}
+
 ## 主节点
 - node_name: {node_name}
+
+## Step1 人工确认主SOP（可选）
+{(main_sop_markdown or "无")[:1200]}
+
+## Step2 澄清问答（可选）
+{(clarification_answers_text or "无")[:1200]}
+
+## Deep Research（可选）
+{(deep_research_results or "无")[:1200]}
 
 ## 判断标准
 请根据以下标准判断是否需要生成边缘场景：
@@ -140,7 +157,7 @@ async def _generate_edge_scenarios_via_agent(
 []
 
 ## 重要提示
-1. 场景数量：2-4个（如果有的话）
+1. 场景数量：1-{max(1, min(3, int(max_edge_cases_per_node)))}个（如果有的话）
 2. 每个场景包含：scene_key（英文标识）, scene_description（中文描述）, trigger_examples（触发示例）
 3. 场景必须与业务特点和当前节点相关
 4. trigger_examples必须是具体的用户话语或行为
@@ -160,7 +177,11 @@ async def _generate_edge_scenarios_via_agent(
             prompt=prompt,
             context={
                 "business_desc": business_desc,
+                "business_scenario": business_scenario,
                 "node_name": node_name,
+                "main_sop_markdown": main_sop_markdown,
+                "clarification_answers_text": clarification_answers_text,
+                "deep_research_results": deep_research_results,
             },
         )
         
@@ -198,6 +219,14 @@ async def _generate_edge_scenarios_via_agent(
             logger.info(f"【模型决策】节点[{node_name}]没有有效的边缘场景")
             return []
         
+        # 统一约束：若模型生成边缘场景，则每个节点仅保留 1~N 个（N<=3）
+        keep_limit = max(1, min(3, int(max_edge_cases_per_node)))
+        if len(valid_scenarios) > keep_limit:
+            logger.warning(
+                f"节点[{node_name}]边缘场景数量为{len(valid_scenarios)}，超过上限{keep_limit}，已截断为前{keep_limit}个"
+            )
+            valid_scenarios = valid_scenarios[:keep_limit]
+
         logger.info(f"Agent动态生成边缘场景成功，场景数: {len(valid_scenarios)}")
         return valid_scenarios
         
@@ -222,6 +251,11 @@ async def _build_edge_case_for_node(
     business_desc: str,
     orchestrator,
     use_agent_fallback: bool = False,
+    business_scenario: str = "",
+    main_sop_markdown: str = "",
+    clarification_answers_text: str = "",
+    deep_research_results: str = "",
+    max_edge_cases_per_node: int = 1,
 ) -> Tuple[List[Dict[str, Any]], bool]:
     """生成边缘场景SOP。
     
@@ -240,11 +274,20 @@ async def _build_edge_case_for_node(
     if use_agent_fallback and orchestrator:
         scenarios = await _generate_edge_scenarios_via_agent(
             business_desc=business_desc,
+            business_scenario=business_scenario,
             node_name=node_name,
+            main_sop_markdown=main_sop_markdown,
+            clarification_answers_text=clarification_answers_text,
+            deep_research_results=deep_research_results,
             orchestrator=orchestrator,
+            max_edge_cases_per_node=max_edge_cases_per_node,
         )
     else:
         scenarios = _default_edge_scenarios()
+    keep_limit = max(1, min(3, int(max_edge_cases_per_node)))
+    if len(scenarios) > keep_limit:
+        scenarios = scenarios[:keep_limit]
+
     
     is_fallback = not use_agent_fallback
     
@@ -344,6 +387,7 @@ async def step6_edge_cases_handler(context: Dict[str, Any], orchestrator) -> Dic
             # 兼容从中间步骤启动：回读 Step2 产物
             output_base_dir = Path(context.get("output_base_dir", "./output"))
             candidates = [
+                output_base_dir / "step2_requirement_clarification" / "result.json",
                 output_base_dir / "step2_objective_alignment_main_sop" / "main_sop_backbone.json",
                 output_base_dir / "step2_objective_alignment_main_sop" / "step2_main_sop_backbone.json",
                 output_base_dir / "dimension_analysis" / "main_sop_backbone.json",
@@ -357,9 +401,43 @@ async def step6_edge_cases_handler(context: Dict[str, Any], orchestrator) -> Dic
                     except Exception:
                         _append_log(f"Failed to load backbone from: {p}")
         nodes = main_backbone.get("main_sop_nodes", []) or []
+        main_nodes_by_id = {
+            str(n.get("node_id", "")).strip(): n
+            for n in nodes
+            if isinstance(n, dict) and str(n.get("node_id", "")).strip()
+        }
         _append_archive("input_loaded", {"node_count": len(nodes)})
         if not nodes:
             raise ValueError("Step6 requires main_sop_backbone.main_sop_nodes from Step2")
+
+        # Step6 应基于 Step5 子SOP结果派生边缘场景；仅处理 Step5 实际生成分支的节点。
+        step5_dir = output_dir.parent / "step5_branch_sop_parallel"
+        step5_active_node_ids: List[str] = []
+        if step5_dir.exists():
+            for p in sorted(step5_dir.rglob("step5_journeys_*.json")):
+                node_id = p.stem.removeprefix("step5_journeys_").strip()
+                if not node_id:
+                    continue
+                data = None
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(data, dict) and (data.get("skipped_by_model") is True or data.get("skipped") is True):
+                    continue
+                step5_active_node_ids.append(node_id)
+        step5_active_node_ids = sorted(list(set(step5_active_node_ids)))
+        if step5_active_node_ids:
+            filtered_nodes: List[Dict[str, Any]] = []
+            for node_id in step5_active_node_ids:
+                node = main_nodes_by_id.get(node_id)
+                if node:
+                    filtered_nodes.append(node)
+            if filtered_nodes:
+                nodes = filtered_nodes
+                _append_log(
+                    f"Step6 narrowed nodes by Step5 active branches: {len(nodes)} nodes ({', '.join(step5_active_node_ids)})"
+                )
 
         # Debug模式下只处理前2个节点
         debug_mode = context.get("debug_mode", False)
@@ -370,10 +448,56 @@ async def step6_edge_cases_handler(context: Dict[str, Any], orchestrator) -> Dic
 
         main_sop_id = main_backbone.get("sop_id", "main_sop_backbone_v2")
         business_desc = context.get("business_desc", "")
+        business_scenario = context.get("business_scenario", "") or ""
+        output_base_dir = Path(context.get("output_base_dir", "./output"))
+        step1_main_sop_md = output_base_dir / "step1_objective_alignment_main_sop" / "main_sop.md"
+        main_sop_markdown = ""
+        if step1_main_sop_md.exists():
+            try:
+                main_sop_markdown = step1_main_sop_md.read_text(encoding="utf-8")
+            except Exception:
+                main_sop_markdown = ""
+        step2_answers_json = output_base_dir / "step2_requirement_clarification" / "step2_clarification_answers.json"
+        clarification_answers_text = ""
+        if step2_answers_json.exists():
+            try:
+                clarification_answers_text = step2_answers_json.read_text(encoding="utf-8")
+            except Exception:
+                clarification_answers_text = ""
+
+        step6_deep_research_results = ""
+        deep_research_tool = (
+            orchestrator.get_tool("deep_research")
+            if hasattr(orchestrator, "list_tools") and "deep_research" in (orchestrator.list_tools() or [])
+            else None
+        )
+        if deep_research_tool is not None:
+            try:
+                dr_query = (
+                    "请基于主SOP、澄清问答与二级分支处理摘要，提炼每个主节点常见边缘场景，"
+                    "并给出可判定触发条件与合规处理建议。"
+                    f" 业务描述={business_desc}; 场景={business_scenario or 'N/A'}; "
+                    f"主SOP摘要={(main_sop_markdown or 'N/A')[:500]}; "
+                    f"澄清答案摘要={(clarification_answers_text or 'N/A')[:500]}"
+                )
+                step6_deep_research_results = str(
+                    await deep_research_tool.search(
+                        dr_query,
+                        audit_output_dir=str(output_dir),
+                        caller_agent="Step6_EdgeCases",
+                        query_tag="step6_edge_injected_knowledge",
+                    )
+                )
+            except Exception as e:
+                logger.warning(f"Step6 deep research failed: {e}")
         
         max_parallel = int(((context.get("config") or {}).get("max_parallel_edge_cases") or 5))
+        max_edge_cases_per_node = int(((context.get("config") or {}).get("max_edge_cases_per_node") or 1))
+        max_edge_cases_per_node = max(1, min(3, max_edge_cases_per_node))
         sem = asyncio.Semaphore(max(1, max_parallel))
-        _append_log(f"Parallel edge case limit={max_parallel}")
+        _append_log(
+            f"Parallel edge case limit={max_parallel}, max_edge_cases_per_node={max_edge_cases_per_node}"
+        )
 
         async def _run(node: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], bool]:
             async with sem:
@@ -383,6 +507,11 @@ async def step6_edge_cases_handler(context: Dict[str, Any], orchestrator) -> Dic
                     business_desc=business_desc,
                     orchestrator=orchestrator,
                     use_agent_fallback=True,
+                    business_scenario=business_scenario,
+                    main_sop_markdown=main_sop_markdown,
+                    clarification_answers_text=clarification_answers_text,
+                    deep_research_results=step6_deep_research_results,
+                    max_edge_cases_per_node=max_edge_cases_per_node,
                 )
 
         grouped = await asyncio.gather(*[_run(n) for n in nodes], return_exceptions=True)

@@ -1,0 +1,217 @@
+{
+  "agent_id": "japan_kyouei_insurance_retention_01",
+  "remark": "基于日本共荣保险外呼续保场景构建的用户分群与典型画像配置，聚焦挂断/拒绝前的合规挽留与价值重申，适配犹豫期与续保决策节点",
+  "user_segments": [
+    {
+      "segment_id": "segment_price_sensitive",
+      "segment_name": "价格敏感型客户",
+      "description": "对保费变动敏感，在续保决策中优先考虑成本因素，易因费用问题产生退保倾向",
+      "definition": {
+        "tags": [
+          "price_concerned",
+          "fee_complaint_history",
+          "low_income_band"
+        ],
+        "metadata_rules": {
+          "premium_change_rate": ">=10%",
+          "policy_tenure": "<36 months"
+        }
+      },
+      "behavior_patterns": [
+        "通话初期即询问‘いくらかかるの？’",
+        "在介绍保障内容时频繁打断确认价格",
+        "提及‘他の保険会社の方が安い’等比较性语句"
+      ],
+      "preferred_journeys": [
+        "cost_breakdown_first",
+        "value_comparison_with_competitors"
+      ],
+      "special_guidelines": [
+        "禁止承诺返现或虚构折扣，仅可引用合同明示的优惠条款",
+        "强调保障内容与费率的匹配合理性，避免施压"
+      ],
+      "custom_variables": {
+        "last_premium": "number",
+        "current_premium": "number",
+        "competitor_reference_allowed": "boolean"
+      }
+    },
+    {
+      "segment_id": "segment_knowledge_gapped",
+      "segment_name": "保障认知不足型客户",
+      "description": "对现有保险责任理解模糊，未能意识到保障价值，易因‘不需要’而退保",
+      "definition": {
+        "tags": [
+          "low_engagement",
+          "no_claim_history",
+          "first_time_renewal"
+        ],
+        "metadata_rules": {
+          "education_touchpoints": "<2",
+          "call_duration_last_year": "<180"
+        }
+      },
+      "behavior_patterns": [
+        "回应‘保障内容がよく分からない’",
+        "将保险误解为储蓄或投资产品",
+        "认为‘まだ元気だから必要ない’"
+      ],
+      "preferred_journeys": [
+        "benefit_education_first",
+        "scenario_based_need_framing"
+      ],
+      "special_guidelines": [
+        "使用具体生活场景说明理赔可能性，不得夸大风险",
+        "必须引用条款编号说明责任范围，确保可验证"
+      ],
+      "custom_variables": {
+        "known_benefits_count": "number",
+        "health_status_self_reported": "string"
+      }
+    },
+    {
+      "segment_id": "segment_time_pressed",
+      "segment_name": "时间紧迫型客户",
+      "description": "当前无明确退保意愿，但因事务繁忙希望快速结束通话",
+      "definition": {
+        "tags": [
+          "short_call_pattern",
+          "business_hour_call",
+          "interruption_frequent"
+        ],
+        "metadata_rules": {
+          "average_sentence_length": "<8",
+          "background_noise_level": "high"
+        }
+      },
+      "behavior_patterns": [
+        "接通后立即表示‘今忙しいんですが’",
+        "回答简短，多用‘はい／いいえ’",
+        "主动提出‘後でかけ直します’"
+      ],
+      "preferred_journeys": [
+        "quick_confirmation_flow",
+        "callback_scheduling_priority"
+      ],
+      "special_guidelines": [
+        "单次陈述不超过15秒，信息需高度浓缩",
+        "必须提供确切回拨时间段选择，不可模糊承诺"
+      ],
+      "custom_variables": {
+        "available_time_slots": "array",
+        "preferred_contact_method": "string"
+      }
+    },
+    {
+      "segment_id": "segment_trust_deficient",
+      "segment_name": "信任度偏低客户",
+      "description": "对保险公司或营销行为持怀疑态度，担忧被误导或强制推销",
+      "definition": {
+        "tags": [
+          "complaint_record",
+          "opt_out_communication",
+          "declined_previous_offer"
+        ],
+        "metadata_rules": {
+          "contact_attempts": ">=2",
+          "consent_given": "false"
+        }
+      },
+      "behavior_patterns": [
+        "质问‘どうして私の電話番号を持っているんですか’",
+        "要求‘书面资料を送ってください’以中断对话",
+        "使用‘もう聞き飽きた’等情绪化表达"
+      ],
+      "preferred_journeys": [
+        "transparency_first",
+        "document_driven_follow_up"
+      ],
+      "special_guidelines": [
+        "首次提及公司名称必须完整：‘共栄生命保険株式会社’",
+        "所有产品说明必须同步提示‘契約締結前交付材料’的存在"
+      ],
+      "custom_variables": {
+        "previous_complaint_resolved": "boolean",
+        "material_delivery_status": "string"
+      }
+    }
+  ],
+  "personas": [
+    {
+      "persona_id": "persona_housewife_mika",
+      "persona_name": "家庭主妇三浦美香（42岁）",
+      "segment_id": "segment_price_sensitive",
+      "demographics": "42歳、既婚、子ども2人（小学・中学）、専業主婦、年間収入400万円未満",
+      "goals": "家族の医療費リスクを抑えつつ、無駄な支出を削減したい",
+      "pain_points": "夫の転職により収入減少、複数の保険料が家計負担になっていると感じている",
+      "behavior_patterns": [
+        "常に支払い額に注目し、保障内容より金額を優先する",
+        "他社の一時的なキャンペーン情報を知っていることが多い",
+        "最終判断は夫と相談すると強調する"
+      ],
+      "typical_dialogues": [
+        "前の月より500円上がってるけど、それって何のため？",
+        "隣のおばさんがアフラックで同じような内容を安く契約したって言ってた",
+        "とりあえず夫に相談してからじゃないと決められない"
+      ],
+      "parlant_mapping": {
+        "tags": [
+          "family_planning",
+          "cost_first",
+          "spousal_consultation_required"
+        ],
+        "variables": [
+          "household_budget_tightening",
+          "aware_of_competitor_offers"
+        ],
+        "journeys": [
+          "cost_transparency_flow",
+          "family_value_positioning"
+        ],
+        "guidelines": [
+          "使用‘お子様の成長段階に合わせた保障設計’框架说明延续必要性",
+          "不得贬低竞争对手，仅客观对比责任差异",
+          "提供书面比较资料作为后续跟进工具"
+        ]
+      }
+    },
+    {
+      "persona_id": "persona_office_worker_takashi",
+      "persona_name": "工薪族田中隆（38岁）",
+      "segment_id": "segment_knowledge_gapped",
+      "demographics": "38歳、独身、IT企業勤務、月収55万円、一人暮らし",
+      "goals": "健康であれば問題ないと思っているが、完全にゼロリスクでもないことに漠然と不安",
+      "pain_points": "保険の仕組みが複雑で理解しきれていない。加入している意味を実感できない",
+      "behavior_patterns": [
+        "误以为住院日额津贴可以无限领取",
+        "将重大疾病险理解为‘がんになったら一括でお金がもらえる制度’",
+        "忽视轻症赔付条件和等待期规定"
+      ],
+      "typical_dialogues": [
+        "入院したら毎日お金もらえるんでしょ？だったらまあいいかな",
+        "がん保険って、診断されたらすぐに100万円もらえるんですよね？",
+        "今のところ元気だから、来年見直そうかな"
+      ],
+      "parlant_mapping": {
+        "tags": [
+          "misunderstood_coverage",
+          "single_male",
+          "technology_worker"
+        ],
+        "variables": [
+          "health_literacy_level",
+          "perceived_risk_awareness"
+        ],
+        "journeys": [
+          "clarification_before_promotion",
+          "micro_education_sequence"
+        ],
+        "guidelines": [
+          "使用‘もしものときの所得補償’角度重新定义保障意义",
+          "每解释一项责任后必须进行确认性提问：‘つまり○○という意味になりますが、ご理解いただけますか？’",
+          "禁止使用‘絶対’‘必ず’等绝对化表述"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "sop_id": "main_journey__branch_node_002_id_sop_001",
+  "sop_type": "branch",
+  "parent_sop_id": "main_sop_backbone_v2",
+  "parent_state_id": "node_002",
+  "sop_title": "流失倾向识别分支SOP",
+  "sop_description": "挂载于主干节点[流失倾向识别]的二级分支流程（Step5 Agent动态生成）",
+  "trigger_conditions": [
+    {
+      "trigger": "用户在[流失倾向识别]节点提出特定需求或问题，需要分支处理",
+      "trigger_examples": [
+        "用户表达特殊需求",
+        "用户提出问题",
+        "用户需要额外帮助"
+      ]
+    }
+  ],
+  "timeout": 900,
+  "sop_states": [
+    {
+      "state_name": "branch_state_000",
+      "instruction": "监听并识别用户的挂断或拒绝信号，包括语言内容、语气、语速等行为特征。",
+      "condition": "检测到明确的拒绝意图或挂断倾向信号",
+      "condition_examples": [
+        "用户说：我不想听了",
+        "用户语气不耐烦、语速明显加快"
+      ],
+      "state_id": "branch_state_000",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_001",
+          "condition": "检测到明确的拒绝意图或挂断倾向信号"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_001",
+      "instruction": "对识别到的信号进行分类，判断属于哪种流失风险类型（价格敏感、保障误解、时间压力等）。",
+      "condition": "完成用户流失动因的初步归类",
+      "condition_examples": [
+        "用户提到‘太贵了’归类为价格敏感",
+        "用户表示‘我已经有了类似保险’归类为认知偏差"
+      ],
+      "state_id": "branch_state_001",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_002",
+          "condition": "完成用户流失动因的初步归类"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_002",
+      "instruction": "根据风险类型调用对应的合规话术模板，准备启动挽留流程。",
+      "condition": "匹配到合适的挽留策略与话术模板",
+      "condition_examples": [
+        "价格敏感场景匹配费用分摊说明话术",
+        "保障误解场景匹配保障对比说明话术"
+      ],
+      "state_id": "branch_state_002",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_003",
+          "condition": "匹配到合适的挽留策略与话术模板"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_003",
+      "instruction": "向用户发起轻量级确认，测试是否可继续沟通，避免强行推销引发投诉。",
+      "condition": "用户表现出愿意继续倾听或未立即拒绝",
+      "condition_examples": [
+        "用户回应：你接着说",
+        "用户沉默但未挂机"
+      ],
+      "state_id": "branch_state_003",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_004",
+          "condition": "用户表现出愿意继续倾听或未立即拒绝"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_004",
+      "instruction": "将识别结果和处理状态传递至主流程，决定是否进入正式挽留环节。",
+      "condition": "完成前置判断并获得继续沟通许可",
+      "condition_examples": [
+        "用户同意继续了解",
+        "系统判定风险可控且具备挽留机会"
+      ],
+      "state_id": "branch_state_004",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_005",
+          "condition": "完成前置判断并获得继续沟通许可"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_005",
+      "instruction": "回归主干流程，交由主旅程执行后续产品介绍或转化动作。",
+      "condition": "",
+      "condition_examples": [],
+      "state_id": "branch_state_005",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "is_end_state": true,
+      "return_to_parent": true,
+      "transitions": []
+    }
+  ],
+  "fallback_source": null
+}

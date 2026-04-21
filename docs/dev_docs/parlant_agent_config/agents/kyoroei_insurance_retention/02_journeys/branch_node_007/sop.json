@@ -1,0 +1,145 @@
+{
+  "sop_id": "main_journey__branch_node_007_id_sop_001",
+  "sop_type": "branch",
+  "parent_sop_id": "main_sop_backbone_v2",
+  "parent_state_id": "node_007",
+  "sop_title": "决策结果确认与流程闭环分支SOP",
+  "sop_description": "挂载于主干节点[决策结果确认与流程闭环]的二级分支流程（Step5 Agent动态生成）",
+  "trigger_conditions": [
+    {
+      "trigger": "用户在[决策结果确认与流程闭环]节点提出特定需求或问题，需要分支处理",
+      "trigger_examples": [
+        "用户表达特殊需求",
+        "用户提出问题",
+        "用户需要额外帮助"
+      ]
+    }
+  ],
+  "timeout": 900,
+  "sop_states": [
+    {
+      "state_name": "branch_state_000 确认客户最终意向",
+      "instruction": "明确询问客户是否已决定继续投保或确认不续保，使用封闭式问题引导清晰答复。",
+      "condition": "客户给出明确的同意或拒绝回应",
+      "condition_examples": [
+        "客户说：我决定了，继续交",
+        "客户说：不续了，别再打了"
+      ],
+      "state_id": "branch_state_000",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_001",
+          "condition": "客户给出明确的同意或拒绝回应"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_001 处理模糊回应",
+      "instruction": "若客户回应模糊（如‘再说吧’‘考虑一下’），进行一次合规澄清，重申当前为犹豫期最后阶段，并询问是否需要进一步说明。",
+      "condition": "客户转为明确意向或坚持延迟决策",
+      "condition_examples": [
+        "客户说：好吧，你说吧",
+        "客户说：我真的不想听了"
+      ],
+      "state_id": "branch_state_001",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_002",
+          "condition": "客户转为明确意向或坚持延迟决策"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_002 合规二次确认",
+      "instruction": "对表示同意续保的客户，进行关键信息二次确认（如保费金额、保障期限），确保知情同意，避免后续投诉。",
+      "condition": "客户确认无误或提出疑问",
+      "condition_examples": [
+        "客户说：没错，就这样",
+        "客户问：这个钱什么时候扣？"
+      ],
+      "state_id": "branch_state_002",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_003",
+          "condition": "客户确认无误或提出疑问"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_003 异议再激活处理",
+      "instruction": "若客户在确认环节再次提出顾虑或反悔，判断是否为真实异议，触发挽留流程再激活机制。",
+      "condition": "客户接受解释并重新确认续保，或坚持退保",
+      "condition_examples": [
+        "客户说：那还是留着吧",
+        "客户说：无论如何都不要了"
+      ],
+      "state_id": "branch_state_003",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_004",
+          "condition": "客户接受解释并重新确认续保，或坚持退保"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_004 流程终止与记录",
+      "instruction": "对最终拒绝或同意的客户，宣布流程结束，告知后续操作（如发送确认短信、停缴通知），并完成系统标记。",
+      "condition": "客户无进一步提问，接受结束语",
+      "condition_examples": [
+        "客户说：知道了",
+        "客户沉默挂机"
+      ],
+      "state_id": "branch_state_004",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_005",
+          "condition": "客户无进一步提问，接受结束语"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_005 触发后续动作",
+      "instruction": "根据客户最终决策，调用工具记录结果，并触发对应后续流程（如生成续保订单、归档退保记录、安排人工回访）。",
+      "condition": "系统返回执行成功或失败状态",
+      "condition_examples": [
+        "系统返回：续保标记成功",
+        "系统提示：客户列入黑名单"
+      ],
+      "state_id": "branch_state_005",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_006",
+          "condition": "系统返回执行成功或失败状态"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_006 回归主干或终止",
+      "instruction": "判断流程是否完全闭环。若已完成所有动作且无用户响应，则回归主流程终点；若有异常，则进入异常处理通道。",
+      "condition": "无需填写",
+      "condition_examples": [
+        "流程正常结束",
+        "转入人工复核队列"
+      ],
+      "state_id": "branch_state_006",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "is_end_state": true,
+      "return_to_parent": true,
+      "transitions": []
+    }
+  ],
+  "fallback_source": null
+}

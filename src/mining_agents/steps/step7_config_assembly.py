@@ -12,7 +12,7 @@ Step 7（v2）: Parlant 配置组装
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import shutil
 import traceback
 import json
@@ -74,20 +74,45 @@ def _derive_main_journey_name(text: str) -> str:
 
 
 def _normalize_agent_package_slug(raw: str) -> str:
-    """将用户输入规范为 agents/ 下目录可用的 slug（小写、下划线、最长 32）。"""
+    """将用户输入规范为 agents/ 下目录可用的 slug（小写、下划线、最长 32）。
+
+    纯中文或符号会先尝试拼音转写，仍无法得到合法片段时使用 sha1 前缀兜底，
+    以便 API 传入中文 agentName 时仍可生成路径安全的目录名。
+    """
+    import hashlib
+
     s = (raw or "").strip()
     if not s:
         raise ValueError("agent 包目录名不能为空")
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", s)
     slug = re.sub(r"_+", "_", slug).strip("_").lower()
     if not slug:
-        raise ValueError(
-            "无效的 agent 包目录名：请使用英文字母、数字或连字符/下划线（勿仅使用中文或符号）"
-        )
+        try:
+            from pypinyin import lazy_pinyin
+
+            py = lazy_pinyin(s)
+            ascii_basis = "_".join(py) if py else ""
+        except Exception:
+            ascii_basis = ""
+        slug = re.sub(r"[^a-zA-Z0-9]+", "_", ascii_basis)
+        slug = re.sub(r"_+", "_", slug).strip("_").lower()
+    if not slug:
+        digest = hashlib.sha1(s.encode("utf-8")).hexdigest()[:12]
+        slug = f"agent_{digest}"
     slug = slug[:32].rstrip("_")
     if not slug:
         raise ValueError("agent 包目录名规范化后为空，请调整")
     return slug
+
+
+def _to_ascii_slug(raw: str, fallback: str = "item", max_len: int = 64) -> str:
+    """输出仅包含英文/数字/下划线的路径安全片段。"""
+    s = (raw or "").strip().lower()
+    s = re.sub(r"[^a-z0-9]+", "_", s)
+    s = re.sub(r"_+", "_", s).strip("_")
+    if not s:
+        s = fallback
+    return s[:max_len].rstrip("_") or fallback
 
 
 def _resolve_agent_directory_name(context: Dict[str, Any]) -> tuple[str, bool]:
@@ -102,6 +127,119 @@ def _resolve_agent_directory_name(context: Dict[str, Any]) -> tuple[str, bool]:
         name = _normalize_agent_package_slug(str(raw))
         return name, True
     return _derive_agent_id(context.get("business_desc", "")), False
+
+
+def _infer_target_market(business_desc: str, primary_language: str) -> str:
+    text = (business_desc or "").lower()
+    if primary_language == "en-US":
+        if "auto" in text or "car" in text or "vehicle" in text:
+            return "Prospective and existing automotive customers in outbound sales funnels."
+        if "medical" in text or "hospital" in text or "health" in text:
+            return "Patients and caregivers seeking healthcare services and appointment support."
+        if "bank" in text or "finance" in text or "loan" in text:
+            return "Retail and SME financial customers needing product guidance and service support."
+        return "Target users aligned with the described business scenario."
+    if "汽车" in business_desc:
+        return "汽车外呼营销场景下的潜在购车客户与存量客户"
+    if "医疗" in business_desc or "医院" in business_desc:
+        return "医疗服务咨询、预约与就诊相关用户"
+    if "金融" in business_desc or "银行" in business_desc:
+        return "金融产品咨询与业务办理相关客群"
+    return "与当前业务描述匹配的目标客群"
+
+
+def _infer_primary_use_case(business_desc: str, primary_language: str) -> str:
+    text = (business_desc or "").lower()
+    if primary_language == "en-US":
+        if "auto" in text or "car" in text or "vehicle" in text:
+            return "Identify customer needs, handle objections compliantly, and guide next-step conversion actions."
+        if "medical" in text or "hospital" in text or "health" in text:
+            return "Support patient inquiry triage, appointment guidance, and compliant care-service communication."
+        if "bank" in text or "finance" in text or "loan" in text:
+            return "Provide compliant financial guidance, clarify product eligibility, and assist next-step actions."
+        return "Deliver compliant and structured customer interaction aligned with business goals."
+    if "汽车" in business_desc:
+        return "在合规前提下完成需求识别、异议处理与下一步转化引导"
+    if "医疗" in business_desc or "医院" in business_desc:
+        return "完成医疗咨询分诊、预约流程引导与合规沟通"
+    if "金融" in business_desc or "银行" in business_desc:
+        return "完成金融需求澄清、风险提示与业务办理引导"
+    return "围绕业务目标提供结构化、合规化客服流程支持"
+
+
+def _build_runtime_variables(primary_language: str) -> List[dict]:
+    if primary_language == "en-US":
+        return [
+            {"title": "customer_intent_stage", "description": "Current funnel stage inferred from user signals."},
+            {"title": "objection_type", "description": "Primary objection category, e.g. price/timing/trust."},
+            {"title": "opt_out_requested", "description": "Whether the customer requested do-not-contact."},
+            {"title": "compliance_risk_level", "description": "Risk level for current interaction."},
+            {"title": "next_action", "description": "Agreed next step, e.g. follow_up/send_material/close."},
+        ]
+    return [
+        {"title": "customer_intent_stage", "description": "客户当前意向阶段（认知/评估/决策）"},
+        {"title": "objection_type", "description": "客户主要异议类型（价格/时机/信任等）"},
+        {"title": "opt_out_requested", "description": "客户是否明确提出退订或不再联系"},
+        {"title": "compliance_risk_level", "description": "当前对话合规风险等级"},
+        {"title": "next_action", "description": "当前约定的下一步动作（回访/发资料/结束）"},
+    ]
+
+
+def _build_retrievers(primary_language: str) -> List[dict]:
+    if primary_language == "en-US":
+        return [
+            {
+                "id": "retriever_product_catalog",
+                "title": "Product Catalog Retriever",
+                "description": "Retrieve product/model specs, configurations, and key highlights.",
+            },
+            {
+                "id": "retriever_policy_knowledge",
+                "title": "Policy Knowledge Retriever",
+                "description": "Retrieve compliance disclosures, approved scripts, and policy boundaries.",
+            },
+        ]
+    return [
+        {
+            "id": "retriever_product_catalog",
+            "title": "产品资料检索器",
+            "description": "检索产品型号、配置与卖点信息",
+        },
+        {
+            "id": "retriever_policy_knowledge",
+            "title": "合规知识检索器",
+            "description": "检索合规披露、审批话术与政策边界",
+        },
+    ]
+
+
+def _make_tool_impl_placeholder(tool_name: str) -> str:
+    return f"""#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+\"\"\"
+Auto-generated placeholder tool implementation.
+\"\"\"
+
+from __future__ import annotations
+
+from typing import Any, Dict
+
+
+async def run_tool(input_payload: Dict[str, Any]) -> Dict[str, Any]:
+    return {{
+        "implemented": False,
+        "tool_name": "{tool_name}",
+        "reason": "placeholder implementation generated by step7 config assembly",
+        "input": input_payload,
+    }}
+"""
+
+
+def _extract_tool_name(tool_meta: dict, fallback: str) -> str:
+    tools = tool_meta.get("tools", [])
+    if isinstance(tools, list) and tools and isinstance(tools[0], dict):
+        return str(tools[0].get("tool_name") or fallback)
+    return fallback
 
 
 def _load_json_file(path: Path) -> tuple[dict | None, str | None]:
@@ -120,6 +258,31 @@ def _ensure_list(x):
     if x is None:
         return []
     return [x]
+
+
+def _normalize_term_text(text: str) -> str:
+    """术语文本规范化，用于去重。"""
+    s = (text or "").strip().lower()
+    s = re.sub(r"\s+", "", s)
+    return s
+
+
+def _merge_term_synonyms(base: dict, incoming: dict) -> None:
+    """合并同名术语同义词，保序去重。"""
+    base_syn = _ensure_list(base.get("synonyms", []))
+    in_syn = _ensure_list(incoming.get("synonyms", []))
+    merged: List[str] = []
+    seen = set()
+    for item in base_syn + in_syn:
+        v = str(item).strip()
+        if not v:
+            continue
+        k = _normalize_term_text(v)
+        if k in seen:
+            continue
+        seen.add(k)
+        merged.append(v)
+    base["synonyms"] = merged
 
 
 def _build_main_journey_sop(
@@ -147,8 +310,10 @@ def _build_main_journey_sop(
     for idx, node in enumerate(nodes):
         node_id = node.get("node_id", f"node_{idx:03d}")
         node_name = node.get("node_name", node_id)
-        instruction = node.get("instruction", "")
-        exit_condition = node.get("exit_condition", "")
+        instruction = node.get("instruction") or node.get("node_key_info") or ""
+        exit_condition = node.get("exit_condition") or ""
+        if not exit_condition:
+            exit_condition = "完成当前节点目标并满足进入下一节点的条件"
         
         branch_names = branch_journey_map.get(node_id, [])
         edge_names = edge_journey_map.get(node_id, [])
@@ -231,7 +396,10 @@ def _add_parent_link_to_journey(
     为子journey添加父journey链接
     """
     sop_data["parent_sop_id"] = parent_sop_id
-    sop_data["parent_node_id"] = parent_node_id
+    sop_data["parent_state_id"] = parent_node_id
+    # Backward compatibility: if old field exists in source payload, drop it to avoid ambiguity.
+    if "parent_node_id" in sop_data:
+        del sop_data["parent_node_id"]
     if is_edge_case:
         sop_data["is_edge_case"] = True
     return sop_data
@@ -309,7 +477,9 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
     try:
         output_base = Path(context.get("output_base_dir", output_dir.parent))
         
-        step2_dir = output_base / "step2_objective_alignment_main_sop"
+        # Step1 在 v2 中产出主 SOP 主干；保留旧目录兼容历史产物。
+        step1_dir = output_base / "step1_objective_alignment_main_sop"
+        step2_legacy_dir = output_base / "step2_objective_alignment_main_sop"
         step3_dir = output_base / "step3_global_rules_and_glossary"
         step4_dir = output_base / "step4_user_profile"
         step5_dir = output_base / "step5_branch_sop_parallel"
@@ -326,6 +496,8 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
             logger.info(f"Step7: 使用显式指定的 agent 包目录名: {agent_name}")
         else:
             logger.info(f"Step7: 使用业务描述推导的 agent 包目录名: {agent_name}")
+        primary_language = context.get("primary_language", "zh-CN")
+        supported_languages = context.get("supported_languages", [primary_language])
         main_journey_name = _derive_main_journey_name(context.get("business_desc", ""))
         
         parlant_root = output_base / "parlant_agent_config"
@@ -451,19 +623,39 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
                         step5_glossary_terms.extend(terms)
                         _append_log(f"Loaded {len(terms)} terms from {glossary_file.name}")
         
-        # 合并术语并去重（基于term_id）
+        # 合并术语并去重（优先基于术语内容，避免跨步骤 term_id 不同导致重复）
         seen_term_ids = set()
+        seen_content_keys = set()
         merged_terms = []
         for term in all_glossary_terms + step5_glossary_terms:
-            if isinstance(term, dict):
-                term_id = term.get("term_id", "")
-                if term_id and term_id not in seen_term_ids:
-                    seen_term_ids.add(term_id)
-                    merged_terms.append(term)
-                elif not term_id:
-                    # 为没有term_id的术语生成一个
-                    term["term_id"] = f"kyoei_term_{len(merged_terms) + 1:03d}"
-                    merged_terms.append(term)
+            if not isinstance(term, dict):
+                continue
+
+            term_name = str(term.get("name", "")).strip()
+            term_desc = str(term.get("description", "")).strip()
+            name_key = _normalize_term_text(term_name)
+            content_key = name_key or f"desc:{_normalize_term_text(term_desc)}"
+
+            if content_key and content_key in seen_content_keys:
+                # 同内容术语：尽量合并同义词到首次出现项
+                for existing in merged_terms:
+                    existing_name_key = _normalize_term_text(str(existing.get("name", "")))
+                    if existing_name_key == name_key and name_key:
+                        _merge_term_synonyms(existing, term)
+                        break
+                continue
+
+            term_id = str(term.get("term_id", "")).strip()
+            if term_id and term_id in seen_term_ids:
+                continue
+
+            if term_id:
+                seen_term_ids.add(term_id)
+            else:
+                term["term_id"] = f"kyoei_term_{len(merged_terms) + 1:03d}"
+            if content_key:
+                seen_content_keys.add(content_key)
+            merged_terms.append(term)
         
         # 重新编号所有术语
         for i, term in enumerate(merged_terms, start=1):
@@ -484,13 +676,61 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
         branch_journey_map: Dict[str, List[str]] = {}
         edge_journey_map: Dict[str, List[str]] = {}
         
-        main_backbone = None
-        main_backbone_file = step2_dir / "main_sop_backbone.json"
-        if main_backbone_file.exists():
-            main_backbone, err = _load_json_file(main_backbone_file)
-            if err:
-                integration_issues.append(f"Step2主SOP主干加载失败: {err}")
-                main_backbone = None
+        main_backbone = context.get("main_sop_backbone") if isinstance(context.get("main_sop_backbone"), dict) else None
+        main_backbone_source = "context.main_sop_backbone" if main_backbone else ""
+        if not main_backbone:
+            main_backbone_candidates = [
+                step1_dir / "main_sop_backbone.json",
+                step1_dir / "step2_main_sop_backbone.json",
+                step2_legacy_dir / "main_sop_backbone.json",
+                step2_legacy_dir / "step2_main_sop_backbone.json",
+                step3_dir / "step3_refined_main_sop.json",
+            ]
+            for candidate in main_backbone_candidates:
+                if not candidate.exists():
+                    continue
+                loaded, err = _load_json_file(candidate)
+                if err:
+                    integration_issues.append(f"主SOP主干加载失败: {candidate}: {err}")
+                    continue
+                if isinstance(loaded, dict) and loaded.get("main_sop_nodes"):
+                    main_backbone = loaded
+                    main_backbone_source = str(candidate)
+                    break
+            if not main_backbone:
+                integration_issues.append("主SOP主干不存在，跳过主Journey生成")
+            else:
+                _append_log(f"Loaded main backbone from: {main_backbone_source}")
+        # 若 Step3 存在精化后的主SOP，使用其 node_key_info/exit_condition 对主干进行语义补全。
+        refined_main_file = step3_dir / "step3_refined_main_sop.json"
+        if main_backbone and refined_main_file.exists():
+            refined_data, refined_err = _load_json_file(refined_main_file)
+            if refined_err:
+                integration_issues.append(f"Step3精化主SOP加载失败: {refined_err}")
+            elif isinstance(refined_data, dict):
+                refined_nodes = _ensure_list(refined_data.get("main_sop_nodes"))
+                refined_by_id = {
+                    str(n.get("node_id") or "").strip(): n
+                    for n in refined_nodes
+                    if isinstance(n, dict) and str(n.get("node_id") or "").strip()
+                }
+                merged_nodes: List[dict] = []
+                for node in _ensure_list(main_backbone.get("main_sop_nodes")):
+                    if not isinstance(node, dict):
+                        continue
+                    node_id = str(node.get("node_id") or "").strip()
+                    refined_node = refined_by_id.get(node_id, {})
+                    merged = dict(node)
+                    if refined_node:
+                        if refined_node.get("node_key_info") and not merged.get("node_key_info"):
+                            merged["node_key_info"] = refined_node.get("node_key_info")
+                        if refined_node.get("exit_condition"):
+                            merged["exit_condition"] = refined_node.get("exit_condition")
+                        if not merged.get("instruction") and refined_node.get("node_key_info"):
+                            merged["instruction"] = refined_node.get("node_key_info")
+                    merged_nodes.append(merged)
+                if merged_nodes:
+                    main_backbone["main_sop_nodes"] = merged_nodes
         
         if step5_dir.exists():
             step5_json_files = sorted([p for p in step5_dir.rglob("*.json") if p.is_file()])
@@ -510,17 +750,7 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
                         continue
                     
                     # 使用有意义的命名：节点名称+序号
-                    node_name_for_dir = key
-                    # 尝试从step5结果中获取节点名称
-                    if main_backbone and main_backbone.get("main_sop_nodes"):
-                        for node in _ensure_list(main_backbone.get("main_sop_nodes", [])):
-                            if isinstance(node, dict) and node.get("node_id") == key:
-                                node_name = node.get("node_name", "")
-                                if node_name:
-                                    # 将节点名称转换为安全的目录名
-                                    node_name_for_dir = re.sub(r"[^\w\u4e00-\u9fa5]+", "_", node_name).strip("_")
-                                    node_name_for_dir = f"{node_name_for_dir}_{key}"
-                                break
+                    node_name_for_dir = _to_ascii_slug(key, fallback="node")
                     
                     journey_name = f"branch_{node_name_for_dir}"
                     
@@ -553,15 +783,7 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
                         continue
                     
                     # 使用有意义的命名：节点名称+序号
-                    node_name_for_dir = key
-                    if main_backbone and main_backbone.get("main_sop_nodes"):
-                        for node in _ensure_list(main_backbone.get("main_sop_nodes", [])):
-                            if isinstance(node, dict) and node.get("node_id") == key:
-                                node_name = node.get("node_name", "")
-                                if node_name:
-                                    node_name_for_dir = re.sub(r"[^\w\u4e00-\u9fa5]+", "_", node_name).strip("_")
-                                    node_name_for_dir = f"{node_name_for_dir}_{key}"
-                                break
+                    node_name_for_dir = _to_ascii_slug(key, fallback="node")
                     
                     journey_name = f"branch_{node_name_for_dir}"
                     journey_dir = agent_root / "02_journeys" / journey_name
@@ -610,15 +832,7 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
                         continue
                     
                     # 使用有意义的命名：节点名称+序号
-                    node_name_for_dir = key
-                    if main_backbone and main_backbone.get("main_sop_nodes"):
-                        for node in _ensure_list(main_backbone.get("main_sop_nodes", [])):
-                            if isinstance(node, dict) and node.get("node_id") == key:
-                                node_name = node.get("node_name", "")
-                                if node_name:
-                                    node_name_for_dir = re.sub(r"[^\w\u4e00-\u9fa5]+", "_", node_name).strip("_")
-                                    node_name_for_dir = f"{node_name_for_dir}_{key}"
-                                break
+                    node_name_for_dir = _to_ascii_slug(key, fallback="node")
                     
                     journey_name = f"branch_{node_name_for_dir}"
                     
@@ -653,15 +867,7 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
                     key = name.removeprefix("step5_tools_") or "tool"
                     
                     # 使用有意义的命名：节点名称+序号
-                    node_name_for_dir = key
-                    if main_backbone and main_backbone.get("main_sop_nodes"):
-                        for node in _ensure_list(main_backbone.get("main_sop_nodes", [])):
-                            if isinstance(node, dict) and node.get("node_id") == key:
-                                node_name = node.get("node_name", "")
-                                if node_name:
-                                    node_name_for_dir = re.sub(r"[^\w\u4e00-\u9fa5]+", "_", node_name).strip("_")
-                                    node_name_for_dir = f"{node_name_for_dir}_{key}"
-                                break
+                    node_name_for_dir = _to_ascii_slug(key, fallback="node")
                     
                     target = agent_root / "03_tools" / f"step5_{node_name_for_dir}" / "tool_meta.json"
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -675,15 +881,7 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
                     key = name.removeprefix("step5_glossary_") or "branch"
                     
                     # 使用有意义的命名：节点名称+序号
-                    node_name_for_dir = key
-                    if main_backbone and main_backbone.get("main_sop_nodes"):
-                        for node in _ensure_list(main_backbone.get("main_sop_nodes", [])):
-                            if isinstance(node, dict) and node.get("node_id") == key:
-                                node_name = node.get("node_name", "")
-                                if node_name:
-                                    node_name_for_dir = re.sub(r"[^\w\u4e00-\u9fa5]+", "_", node_name).strip("_")
-                                    node_name_for_dir = f"{node_name_for_dir}_{key}"
-                                break
+                    node_name_for_dir = _to_ascii_slug(key, fallback="node")
                     
                     target = agent_root / "00_agent_base" / "glossary" / f"step5_{node_name_for_dir}.json"
                     target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -796,21 +994,48 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
             assembled_files.append(str(main_guidelines_file))
             _append_log(f"Generated main journey guidelines: {main_guidelines_file}")
         else:
-            integration_issues.append("Step2主SOP主干不存在，跳过主Journey生成")
+            integration_issues.append("主SOP主干不存在，跳过主Journey生成")
         
         metadata_out = agent_root / "00_agent_base" / "agent_metadata.json"
+        target_market = _infer_target_market(context.get("business_desc", ""), primary_language)
+        primary_use_case = _infer_primary_use_case(context.get("business_desc", ""), primary_language)
+        tone = "Professional, empathetic, and compliance-first." if primary_language == "en-US" else "专业、真诚、合规优先"
+        runtime_variables = _build_runtime_variables(primary_language)
+        retrievers = _build_retrievers(primary_language)
+
         metadata_payload = {
             "agent_id": f"{agent_name}_001",
             "agent_name": agent_name,
             "agent_description": (context.get("business_desc") or "")[:300],
-            "default_language": "zh-CN",
+            "target_market": target_market,
+            "primary_use_case": primary_use_case,
+            "tone": tone,
+            "default_language": primary_language,
+            "supported_languages": supported_languages,
+            "runtime_enabled": True,
+            "runtime_binding_name": f"{agent_name}_runtime",
+            "status": "active",
             "default_priority": 5,
             "conversation_timeout": 3600,
             "playground_port": 8801,
+            "variables": runtime_variables,
             "remark": "Generated by mining_agents step7 config_assembly",
         }
         metadata_out.write_text(json.dumps(metadata_payload, ensure_ascii=False, indent=2), encoding="utf-8")
         assembled_files.append(str(metadata_out))
+
+        semantic_out = agent_root / "00_agent_base" / "agent_semantic.json"
+        semantic_payload = {
+            "agent_id": f"{agent_name}_001",
+            "journey": {
+                "description": primary_use_case,
+            },
+            "retrievers": retrievers,
+            "variables": runtime_variables,
+            "remark": "Semantic summary for runtime and design alignment",
+        }
+        semantic_out.write_text(json.dumps(semantic_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        assembled_files.append(str(semantic_out))
         
         observability_out = agent_root / "00_agent_base" / "agent_observability.json"
         observability_payload = {
@@ -842,6 +1067,19 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
             canned_responses_out.write_text(json.dumps(canned_responses_payload, ensure_ascii=False, indent=2), encoding="utf-8")
             assembled_files.append(str(canned_responses_out))
             _append_log(f"Generated agent canned responses: {canned_responses_out} ({len(unique_canned_responses)} items)")
+
+        # Ensure each tool directory has a minimal implementation placeholder.
+        for tool_meta_file in (agent_root / "03_tools").rglob("tool_meta.json"):
+            try:
+                tool_data, _ = _load_json_file(tool_meta_file)
+                tool_data = tool_data or {}
+                tool_name = _extract_tool_name(tool_data, fallback=tool_meta_file.parent.name)
+                impl_file = tool_meta_file.parent / "tool_impl.py"
+                if not impl_file.exists():
+                    impl_file.write_text(_make_tool_impl_placeholder(tool_name), encoding="utf-8")
+                    assembled_files.append(str(impl_file))
+            except Exception as e:
+                integration_issues.append(f"tool_impl placeholder generate failed: {tool_meta_file}: {type(e).__name__}: {e}")
         
         assembly_report_lines = [
             "# Step 7: 配置组装报告",
@@ -855,7 +1093,8 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
             "",
             "## 整合来源",
             "",
-            f"- Step2目录: `{step2_dir}`",
+            f"- Step1目录: `{step1_dir}`",
+            f"- Step2(兼容旧目录): `{step2_legacy_dir}`",
             f"- Step3目录: `{step3_dir}`",
             f"- Step4目录: `{step4_dir}`",
             f"- Step5目录: `{step5_dir if step5_dir.exists() else '不存在'}`",
@@ -895,6 +1134,16 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
             },
         )
         _append_log("Step7 completed")
+
+        # Step8（配置组装）返工门控：
+        # - 支持按整合问题数量触发回跳（默认回 Step5）
+        sys_cfg = (context.get("config") or {}) if isinstance(context.get("config"), dict) else {}
+        gate_cfg = (sys_cfg.get("step8_assembly_gate", {}) or {})
+        gate_enabled = bool(gate_cfg.get("enabled", True))
+        max_issues = int(gate_cfg.get("max_integration_issues", 0))
+        rework_restart_step = int(gate_cfg.get("rework_restart_step", 5))
+        max_rework_rounds = int(gate_cfg.get("max_rework_rounds", 1))
+        rework_required = bool(gate_enabled and len(integration_issues) > max_issues)
         
         return {
             "output_files": [str(step7_report), str(parlant_root)] + assembled_files,
@@ -906,6 +1155,14 @@ async def step7_config_assembly_handler(context: Dict[str, Any], orchestrator) -
                 "main_journey_name": main_journey_name,
                 "assembled_files_count": len(assembled_files),
                 "integration_issues_count": len(integration_issues),
+                "rework_required": rework_required,
+                "rework_restart_step": rework_restart_step,
+                "max_rework_rounds": max_rework_rounds,
+                "rework_reason": (
+                    f"Step8 assembly issues too many: {len(integration_issues)} > {max_issues}"
+                    if rework_required
+                    else ""
+                ),
             },
         }
     except Exception as e:

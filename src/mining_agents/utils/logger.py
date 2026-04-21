@@ -39,6 +39,33 @@ def _coerce_level(level: str) -> str:
     return str(level).upper()
 
 
+class _FlushingTextStream:
+    """包装 stderr/stdout：每次 write 后立刻 flush，便于 conda run、重定向、IDE 终端实时看到日志。"""
+
+    __slots__ = ("_stream",)
+
+    def __init__(self, stream) -> None:
+        object.__setattr__(self, "_stream", stream)
+
+    def write(self, message: str) -> int:
+        s = self._stream
+        n = s.write(message)
+        s.flush()
+        return n if isinstance(n, int) else len(message)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def isatty(self) -> bool:
+        return self._stream.isatty()
+
+    def fileno(self) -> int:
+        return self._stream.fileno()
+
+    def __getattr__(self, name: str):
+        return getattr(self._stream, name)
+
+
 def configure_logging(
     *,
     level: str = "INFO",
@@ -61,9 +88,10 @@ def configure_logging(
     logger.remove()
     _reconfigure_stdio_utf8()
 
-    # 添加控制台 handler
+    # 添加控制台 handler（flush 包装，避免子进程/非 TTY 下缓冲导致「长时间无输出」）
     log_format = "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
-    logger.add(sys.stderr, format=log_format, level=log_level, colorize=True)
+    _err = _FlushingTextStream(sys.stderr)
+    logger.add(_err, format=log_format, level=log_level, colorize=_err.isatty())
 
     # 添加文件 handler
     if log_file:

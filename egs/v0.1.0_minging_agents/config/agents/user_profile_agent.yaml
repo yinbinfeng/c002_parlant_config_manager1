@@ -1,4 +1,4 @@
-# User Profile Agent Configuration
+﻿# User Profile Agent Configuration
 # 负责生成用户画像（分群+典型persona）
 # yaml-language-server: $schema=https://json-schema.org/draft/2020-12/schema
 
@@ -11,7 +11,7 @@ model:
   react_max_rounds: 5
   use_react: true
   config:
-    model_name: Qwen/Qwen3.5-27B
+    model_name: qwen.qwen3-235b-a22b-2507-v1:0
     temperature: 0.7
   enable_thinking: false
 
@@ -34,6 +34,7 @@ task_prompts:
     4) 合规与沟通边界（若适用）。
     任务={task}
     业务描述={business_desc}
+    具体业务场景={business_scenario}
     核心目标={core_goal}
     行业={industry}
     全局目标={global_objective}
@@ -54,6 +55,7 @@ task_prompts:
 
     【任务】
     你需要为该 Agent 生成“用户分群（user_segments）+ 典型画像（personas）”配置，用于后续分支 SOP 适配。
+    输出质量必须达到“可直接运营执行”级别，而不是教学示例级别。
 
     【强制要求 - 执行前必读】
     1) **第一步必须使用 Deep Research**（调试提速：1 次核心搜索）：
@@ -68,9 +70,22 @@ task_prompts:
     3) **维度约束（必须遵守）**：
        - 用户画像仅用于“分支适配”，禁止用于拆分主 SOP 主干
        - 分群定义必须可落地：tags/metadata_rules 必须可执行（不要写“用户很有钱”这种不可判定条件）
+       - 每个 segment 至少提供 2 条 metadata_rules、2 个 custom_variables（含类型）
+       - 每个 segment 的 preferred_journeys 必须非空，且与主干/分支节点处理目标一致
+       - 禁止使用泛化分群命名（如“新用户/进行中用户/高合规风险用户”）
+       - special_guidelines 必须写成“可执行约束”，例如“必须.../禁止.../仅可...”
+       - personas 的 typical_dialogues 必须体现业务场景，不可空泛
 
     【输入：业务描述】
     {business_desc}
+
+    【输入：具体业务场景（若已指定，分群与 persona 须优先贴合）】
+    {business_scenario}
+
+    【输入：系统推断行业与场景（必须吸收）】
+    - inferred_industry: {inferred_industry}
+    - inferred_scenarios: {inferred_scenarios}
+    要求：输出中必须体现上述行业与场景语义，不得退化为通用流程型画像。
 
     【输出格式 - 必须严格遵守】
     你必须只输出一个 JSON 对象（不要输出 Markdown/解释/代码块），结构如下：

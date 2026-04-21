@@ -1,4 +1,4 @@
-# Global Rules Agent Configuration
+﻿# Global Rules Agent Configuration
 # 负责全局规则检查与优化
 # yaml-language-server: $schema=https://json-schema.org/draft/2020-12/schema
 
@@ -11,7 +11,7 @@ model:
   react_max_rounds: 3
   use_react: true
   config:
-    model_name: Qwen/Qwen3.5-397B-A17B-FP8
+    model_name: qwen.qwen3-235b-a22b-2507-v1:0
     temperature: 0.7
   enable_thinking: false
 
@@ -43,6 +43,7 @@ task_prompts:
     3) 规则优先级、冲突消解与排除关系设计。
     任务={task}
     业务描述={business_desc}
+    具体业务场景={business_scenario}
     核心目标={core_goal}
     行业={industry}
 
@@ -56,6 +57,12 @@ task_prompts:
     
     【核心目标 - 必须遵守】
     {core_goal}
+
+    【业务描述】
+    {business_desc}
+
+    【具体业务场景（若已指定，全局规则须优先服务该场景）】
+    {business_scenario}
     
     【任务】
     请根据以下业务描述和需求，设计全局规则配置。

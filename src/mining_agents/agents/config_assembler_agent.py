@@ -4,6 +4,7 @@
 from typing import Dict, Any, List, Optional
 from pathlib import Path
 from json_repair import repair_json
+from ..utils.business_context import placeholder_business_scenario
 from .base_agent import BaseAgent
 
 
@@ -75,6 +76,7 @@ class ConfigAssemblerAgent(BaseAgent):
         
         # 提取上下文信息
         business_desc = context.get("business_desc", "")
+        business_scenario = context.get("business_scenario", "") or ""
         mock_mode = context.get("mock_mode", True)
         output_dir = Path(context.get("output_dir", "./output/step8"))
         
@@ -102,7 +104,12 @@ class ConfigAssemblerAgent(BaseAgent):
         
         # 组装最终配置
         self.logger.info("Assembling final configuration...")
-        final_config = await self._assemble_final_config(all_step_outputs, business_desc, mock_mode=mock_mode)
+        final_config = await self._assemble_final_config(
+            all_step_outputs,
+            business_desc,
+            mock_mode=mock_mode,
+            business_scenario=business_scenario,
+        )
         
         # 验证配置
         self.logger.info("Validating final configuration...")
@@ -113,7 +120,7 @@ class ConfigAssemblerAgent(BaseAgent):
         config_files = self._generate_config_files(final_config, output_dir)
         
         # 生成使用指南
-        usage_guide = self._generate_usage_guide(final_config, business_desc)
+        usage_guide = self._generate_usage_guide(final_config, business_desc, business_scenario)
         
         # 写入使用指南
         guide_file = output_dir / "README.md"
@@ -139,7 +146,13 @@ class ConfigAssemblerAgent(BaseAgent):
             }
         }
     
-    async def _assemble_final_config(self, all_step_outputs: Dict, business_desc: str, mock_mode: bool = True) -> Dict[str, Any]:
+    async def _assemble_final_config(
+        self,
+        all_step_outputs: Dict,
+        business_desc: str,
+        mock_mode: bool = True,
+        business_scenario: str = "",
+    ) -> Dict[str, Any]:
         """组装最终配置
         
         Args:
@@ -166,7 +179,8 @@ class ConfigAssemblerAgent(BaseAgent):
             # 填充提示词模板
             prompt = prompt_template.format(
                 business_desc=business_desc,
-                all_step_outputs=all_step_outputs
+                business_scenario=placeholder_business_scenario(business_scenario),
+                all_step_outputs=all_step_outputs,
             )
 
         # 调用大模型
@@ -576,13 +590,14 @@ class ConfigAssemblerAgent(BaseAgent):
         
         return generated_files
     
-    def _generate_usage_guide(self, config: Dict, business_desc: str) -> str:
+    def _generate_usage_guide(self, config: Dict, business_desc: str, business_scenario: str = "") -> str:
         """生成使用指南
         
         Args:
             config: 最终配置
             business_desc: 业务描述
-            
+            business_scenario: 具体业务场景（可选）
+
         Returns:
             Markdown 格式的使用指南
         """
@@ -590,6 +605,11 @@ class ConfigAssemblerAgent(BaseAgent):
             "# Parlant Agent 配置说明",
             "",
             f"**业务场景**: {business_desc}",
+        ]
+        bs = (business_scenario or "").strip()
+        if bs:
+            lines.extend(["", f"**具体业务场景**: {bs}", ""])
+        lines.extend([
             f"**配置版本**: {config.get('metadata', {}).get('version', '1.0.0')}",
             f"**生成日期**: {config.get('metadata', {}).get('generated_at', 'N/A')}",
             "",
@@ -603,7 +623,7 @@ class ConfigAssemblerAgent(BaseAgent):
             f"- **Glossary (术语表)**: {len(config.get('glossary', []))} 条",
             f"- **Rules (规则)**: {sum(len(v) for k, v in config.get('rules', {}).items())} 条",
             "",
-        ]
+        ])
         
         # Journeys 列表
         journeys = config.get("journeys", [])

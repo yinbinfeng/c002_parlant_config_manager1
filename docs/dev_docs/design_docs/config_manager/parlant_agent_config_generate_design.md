@@ -56,9 +56,10 @@ Parlant 框架提供了强大的可控 Agent 构建能力，但在多业务线�
 ```
 单个 Agent 文件夹/
 ├── 00_agent_base/                # 该Agent专属的基础配置
-│   ├── agent_metadata.json        # 该Agent 的名称、描述、超时、端口等
+│   ├── agent_metadata.json        # 该Agent 的运行态与基础业务画像（含 runtime 变量）
+│   ├── agent_semantic.json        # 语义汇总（非运行时唯一来源）
 │   ├── agent_observability.json   # 该Agent专属的可观测性、日志配置
-│   ├── agent_user_profiles.json   # 该Agent专属的用户画像配置（新增）
+│   ├── runtime_variables.json     # 可选：若不放 metadata，可拆分运行时变量
 │   └── glossary/                  # 该Agent专属的领域术语表
 │       ├── core_terms.json
 │       └── industry_terms.json
@@ -111,7 +112,8 @@ parlant_agent_config/
 │   │   ├── 00_agent_base/
 │   │   │   ├── agent_metadata.json
 │   │   │   ├── agent_observability.json
-│   │   │   ├── agent_user_profiles.json    # 用户画像配置（新增）
+│   │   │   ├── agent_semantic.json
+│   │   │   ├── runtime_variables.json      # 可选
 │   │   │   └── glossary/
 │   │   │       ├── core_terms.json
 │   │   │       └── medical_terms.json
@@ -163,7 +165,8 @@ parlant_agent_config/
 │       ├── 00_agent_base/
 │       │   ├── agent_metadata.json
 │       │   ├── agent_observability.json
-│       │   ├── agent_user_profiles.json    # 用户画像配置（新增）
+│       │   ├── agent_semantic.json
+│       │   ├── runtime_variables.json      # 可选
 │       │   └── glossary/
 │       │       ├── core_terms.json
 │       │       └── airline_terms.json
@@ -211,20 +214,53 @@ parlant_agent_config/
 
 **文件路径**: `agents/medical_customer_service_agent/00_agent_base/agent_metadata.json`
 
-> 定义该Agent的专属基础属性，与其他 Agent 完全隔离。
+> 定义该 Agent 的运行态、基础业务画像与运行时变量。与 `README.md` 一致：生成必需字段以运行时可读取文件为准。
 
 ```json
 {
+  "id": "medical-customer-service-runtime",
+  "status": "runtime-ready",
+  "runtime_enabled": true,
+  "runtime_binding_name": "智慧医疗客服 Agent",
   "agent_id": "medical_customer_service_agent_001",
   "agent_name": "智慧医疗客服 Agent",
   "agent_description": "专业的医疗客服代理，为用户提供预约挂号、化验结果查询、预约取消、就诊咨询等全流程服务",
+  "target_market": "中国大陆公立医院与智慧医院线上渠道就诊用户",
+  "primary_use_case": "门诊预约挂号、号源与医生查询、就诊前信息确认与预约提交",
+  "tone": "专业、耐心、合规优先，避免医学诊断与处方建议",
+  "supported_languages": ["zh-CN", "English"],
+  "variables": [
+    {
+      "key": "selected_department",
+      "type": "string",
+      "required": false,
+      "description": "当前选择的科室名称"
+    },
+    {
+      "key": "patient_identity_ok",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "就诊人信息是否已通过确认"
+    }
+  ],
   "default_language": "zh-CN",
   "default_priority": 5,
   "conversation_timeout": 3600,
   "playground_port": 8801,
+  "semantic_profile": "00_agent_base/agent_semantic.json",
   "remark": "医疗业务线专属 Agent，完全独立配置，与其他 Agent 无任何共享"
 }
 ```
+
+#### 5.1.1 字段落盘优先级（与 README 对齐）
+
+- `id`/`status`/`runtime_enabled`/`runtime_binding_name`/`name`/`description`/`target_market`/`primary_use_case`/`tone`/`supported_languages`：落盘 `00_agent_base/agent_metadata.json`。
+- `journey`：落盘 `02_journeys/*/sop.json`，由语义摘要展开为状态机。
+- `guidelines`：优先落盘 `01_agent_rules/agent_guidelines.json`，SOP 局部规则落盘 `02_journeys/*/sop_guidelines.json`。
+- `tools`/`retrievers`：落盘 `03_tools/*/tool_meta.json` + `tool_impl.py`（若仅策略可放规则层）。
+- `canned_responses`：落盘 `01_agent_rules/agent_canned_responses.json`。
+- `variables`：若参与 Agent 生成，必须落盘运行时可读取配置（`agent_metadata.json` 或 `runtime_variables.json`）；`agent_semantic.json` 仅作语义补充。
 
 #### 补充示例 1:agent_observability.json(Agent专属可观测性配置)
 
@@ -247,11 +283,11 @@ parlant_agent_config/
 }
 ```
 
-#### 补充示例 2:agent_user_profiles.json(Agent专属用户画像配置)（新增）
+#### 补充示例 2:agent_user_profiles.json（可选扩展，不是生成必需）
 
 **文件路径**: `agents/medical_customer_service_agent/00_agent_base/agent_user_profiles.json`
 
-> 定义该Agent 服务的目标用户群体画像与分群策略，支持基于 Tags 的群体细分和个性化指南激活，与其他 Agent 完全隔离。
+> 该文件用于用户分群/画像的扩展能力。默认生成链路不依赖此文件；若启用，建议通过 Observation/Guideline/Variables 显式接入。
 
 ```json
 {
@@ -1278,13 +1314,13 @@ async def _load_journeys(self):
 
 ```bash
 # 构建单个完全隔离 Agent
-python automation/build_agent.py [agent_folder_name]
+python automation/build_agent.py --agent [agent_folder_name]
 
 # 示例：构建医疗客服 Agent
-python automation/build_agent.py medical_customer_service_agent
+python automation/build_agent.py --agent medical_customer_service_agent
 
 # 示例：构建航空客服 Agent
-python automation/build_agent.py airline_customer_service_agent
+python automation/build_agent.py --agent airline_customer_service_agent
 ```
 
 #### 不带参数运行
@@ -1295,17 +1331,13 @@ python automation/build_agent.py
 
 输出:
 ```
-============================================================
-❌ 请指定要构建的完全隔离 Agent 文件夹名称
-============================================================
+usage: build_agent.py [-h] [--agent AGENT] [--all]
 
-使用示例:
-   python build_agent.py medical_customer_service_agent
-   python build_agent.py airline_customer_service_agent
+Parlant Agent 配置构建脚本
 
-💡 当前可用的 Agent:
-   - medical_customer_service_agent
-   - airline_customer_service_agent
+可用示例:
+  python build_agent.py --agent medical_customer_service_agent
+  python build_agent.py --all
 
 ============================================================
 ```
@@ -1317,7 +1349,7 @@ python automation/build_agent.py
 ```
 阶段 1: 前置校验
   └─ 验证 Agent 文件夹是否存在
-  └─ 检查基础配置文件是否完整（含 user_profiles）
+  └─ 检查基础配置文件是否完整（metadata / observability / rules / journeys / tools）
 
 阶段 2: 加载基础信息
   └─ 读取 agent_metadata.json
@@ -1329,7 +1361,8 @@ python automation/build_agent.py
 
 阶段 4: 加载基础资产
   ├─ 加载领域术语表 (glossary/)
-  ├─ 加载用户画像配置 (agent_user_profiles.json) 【新增】
+  ├─ （可选）加载用户画像扩展 (agent_user_profiles.json)
+  ├─ 加载运行时变量（metadata.variables 或 runtime_variables.json）
   ├─ 加载全局观测 (agent_observations.json)
   ├─ 加载全局 Guideline(agent_guidelines.json)
   └─ 加载专属工具库 (03_tools/)
@@ -1403,8 +1436,8 @@ python automation/build_agent.py
 ✅ Agent 实例创建成功（完全隔离）
 📚 加载术语表：medical_terms.json (3 个术语)
 ✅ 加载 Agent专属领域术语表完成，共 3 个术语
-👥 加载用户画像配置：agent_user_profiles.json (3 个分群，2 个画像)
-✅ 加载 Agent专属用户画像完成：VIP 客户、价格敏感型客户、银发族客户
+👥 （可选）加载用户画像配置：agent_user_profiles.json (3 个分群，2 个画像)
+✅ （可选）加载 Agent专属用户画像完成：VIP 客户、价格敏感型客户、银发族客户
 ✅ 加载 Agent专属全局观测完成，共 2 个观测
 ✅ 加载 Agent专属全局模板话术完成，共 4 个话术
 ✅ 加载 Agent专属全局 Guideline 完成，共 4 个规则
@@ -1504,7 +1537,7 @@ print(f"🔧 正在创建 {asset_type}: {asset_id}")
 
 ```bash
 # 重定向错误输出到文件
-python automation/build_agent.py medical_customer_service_agent 2>&1 | tee build_error.log
+python automation/build_agent.py --agent medical_customer_service_agent 2>&1 | tee build_error.log
 ```
 
 #### 验证配置文件
@@ -1564,16 +1597,16 @@ python -c "import json; json.load(open('agents/medical/00_agent_base/agent_metad
 
 1. 复制现有的 Agent 模板文件夹（如 `medical_customer_service_agent`），重命名为新的 Agent 名称；
 2. 修改新 Agent 文件夹内的 `00_agent_base/agent_metadata.json`，定义新 Agent 的基础信息；
-3. **修改新 Agent 文件夹内的 `00_agent_base/agent_user_profiles.json`，定义目标用户群体画像与分群策略（可选）**；
+3. （可选）修改 `00_agent_base/agent_user_profiles.json`，定义目标用户群体画像与分群策略；
 4. 修改新 Agent 文件夹内的 `01_agent_rules/` 下的配置，定义新 Agent的专属全局规则；
 5. 在新 Agent 文件夹内的 `02_journeys/` 下新增/修改业务 SOP；
 6. 在新 Agent 文件夹内的 `03_tools/` 下新增/修改专属工具；
-7. 构建新 Agent：`python automation/build_agent.py [新 Agent 文件夹名称]`。
+7. 构建新 Agent：`python automation/build_agent.py --agent [新 Agent 文件夹名称]`。
 
 ### 8.2 修改单个 Agent 的配置
 
 - **修改基础配置**：仅修改该 Agent 文件夹内的 `00_agent_base/` 下的文件；
-- **修改用户画像**：仅修改该 Agent 文件夹内的 `00_agent_base/agent_user_profiles.json`，调整用户分群、画像或专属指南；
+- **修改用户画像（可选）**：仅修改该 Agent 文件夹内的 `00_agent_base/agent_user_profiles.json`；
 - **修改全局规则**：仅修改该 Agent 文件夹内的 `01_agent_rules/` 下的文件；
 - **修改业务 SOP**：仅修改该 Agent 文件夹内的 `02_journeys/` 下的对应 SOP 子文件夹；
 - **修改工具**：仅修改该 Agent 文件夹内的 `03_tools/` 下的对应工具子文件夹；
@@ -1657,10 +1690,10 @@ vip_guideline = await agent.create_guideline(
 
 ```bash
 # 构建医疗客服 Agent（完全隔离）
-python automation/build_agent.py medical_customer_service_agent
+python automation/build_agent.py --agent medical_customer_service_agent
 
 # 构建航空客服 Agent（完全隔离，与医疗无任何交互）
-python automation/build_agent.py airline_customer_service_agent
+python automation/build_agent.py --agent airline_customer_service_agent
 ```
 
 ### 8.4 版本管理

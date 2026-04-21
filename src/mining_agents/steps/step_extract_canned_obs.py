@@ -159,14 +159,31 @@ def _extract_observations_from_guidelines(
         dependencies = gl.get("dependencies", [])
         if not dependencies:
             continue
+        guideline_condition = str(gl.get("condition", "") or "").strip()
+        guideline_action = str(gl.get("action", "") or "").strip()
         for dep_id in dependencies:
-            if not any(obs.get("observation_id") == dep_id for obs in observations):
-                observations.append({
+            existing = next((obs for obs in observations if obs.get("observation_id") == dep_id), None)
+            if existing is not None:
+                if not str(existing.get("condition", "") or "").strip() and guideline_condition:
+                    existing["condition"] = guideline_condition
+                    existing["remark"] = (
+                        str(existing.get("remark", "")).strip()
+                        or f"从guideline {gl.get('guideline_id', '')} 的dependencies回填condition"
+                    )
+                continue
+            condition_seed = guideline_condition or f"触发依赖观察项 {dep_id} 时"
+            remark_seed = (
+                f"从guideline {gl.get('guideline_id', '')} 的dependencies提取"
+                + (f"，对应动作：{guideline_action}" if guideline_action else "")
+            )
+            observations.append(
+                {
                     "observation_id": dep_id,
-                    "condition": "",
-                    "remark": f"从guideline {gl.get('guideline_id', '')} 的dependencies提取，需要补充condition",
-                    "extraction_note": "从guideline的dependencies提取，需要补充condition",
-                })
+                    "condition": condition_seed,
+                    "remark": remark_seed,
+                    "extraction_note": "从guideline的dependencies提取并自动补全condition",
+                }
+            )
     
     updated_data[obs_key] = []
     

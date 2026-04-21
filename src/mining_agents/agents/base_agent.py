@@ -7,6 +7,7 @@ import os
 import json
 import asyncio
 import re
+import traceback
 from datetime import datetime
 from pathlib import Path
 from agentscope.model import OpenAIChatModel, DashScopeChatModel
@@ -394,12 +395,23 @@ class BaseAgent:
         except Exception as e:
             return f"memory_snapshot_error={e}"
 
-    def _resolve_model_name(self) -> str:
-        """与 _create_model 一致：支持 model.model_name 与 model.config.model_name。"""
+    def _resolve_model_name_with_source(self) -> tuple[str, str]:
+        """统一模型名优先级，并返回来源标记。"""
+        env_model_name = (os.getenv("QWEN_MODEL_NAME") or "").strip()
+        if env_model_name:
+            return env_model_name, "env"
         nested = self.model_config.get('config', {})
         if not isinstance(nested, dict):
             nested = {}
-        return self.model_config.get('model_name') or nested.get('model_name') or 'Qwen/Qwen3.5-27B'
+        yaml_model_name = self.model_config.get('model_name') or nested.get('model_name')
+        if yaml_model_name:
+            return yaml_model_name, "yaml"
+        return 'Qwen/Qwen3.5-27B', "default"
+
+    def _resolve_model_name(self) -> str:
+        """统一模型名优先级：QWEN_MODEL_NAME > yaml.model_name > 默认值。"""
+        model_name, _ = self._resolve_model_name_with_source()
+        return model_name
     
     def _create_model(self):
         """创建模型实例（复用方法）
@@ -516,7 +528,8 @@ class BaseAgent:
         """初始化 Model（基础接口）"""
         try:
             self.model = self._create_model()
-            self.logger.info(f"Model initialized: {self._resolve_model_name()}")
+            model_name, model_source = self._resolve_model_name_with_source()
+            self.logger.info(f"Model initialized: {model_name} (source={model_source})")
             
         except Exception as e:
             # 使用错误处理器，静默失败
@@ -554,7 +567,10 @@ class BaseAgent:
                             async def deep_research_wrapper(query: str, tool_inst=tool_inst) -> ToolResponse:
                                 """Deep Research 工具 - 执行深度搜索并返回研究报告"""
                                 result = await tool_inst.search(query)
-                                return ToolResponse(content=[result])
+                                # AgentScope 要求 ToolResponse.content 为 TextBlock 等结构化块，不能传裸 str
+                                return ToolResponse(
+                                    content=[{"type": "text", "text": result}],
+                                )
                             deep_research_wrapper.__name__ = "deep_research"
                             deep_research_wrapper.__doc__ = "执行深度搜索，返回研究报告。参数: query - 搜索查询词"
                             toolkit.register_tool_function(
@@ -569,7 +585,9 @@ class BaseAgent:
                                 """JSON 校验工具 - 验证JSON格式是否正确"""
                                 ok, data, msg = tool_inst.validate(json_str)
                                 result = json.dumps({"valid": ok, "data": data, "message": msg}, ensure_ascii=False)
-                                return ToolResponse(content=[result])
+                                return ToolResponse(
+                                    content=[{"type": "text", "text": result}],
+                                )
                             json_validator_wrapper.__name__ = "json_validator"
                             json_validator_wrapper.__doc__ = "验证JSON格式是否正确"
                             toolkit.register_tool_function(
@@ -621,6 +639,31 @@ class BaseAgent:
             
         except Exception as e:
             self.logger.error(f"Failed to load tools: {e}")
+
+    def _llm_retry_config(self) -> tuple[int, float]:
+        """返回 LLM 连接类错误重试配置：(max_retries, base_delay_sec)。"""
+        system_config = (getattr(self.orchestrator, "config", {}) or {}).get("system_config", {}) or {}
+        openai_cfg = system_config.get("openai", {}) or {}
+        max_retries = int(openai_cfg.get("connection_retry_count", 2))
+        base_delay = float(openai_cfg.get("connection_retry_delay_sec", 1.5))
+        return max(0, max_retries), max(0.1, base_delay)
+
+    @staticmethod
+    def _is_retryable_llm_error(err: Exception) -> bool:
+        """仅对连接层瞬时故障进行重试，避免掩盖业务/参数类错误。"""
+        name = type(err).__name__.lower()
+        msg = str(err).lower()
+        retryable_tokens = (
+            "connection",
+            "connecterror",
+            "apiconnectionerror",
+            "readerror",
+            "remoteprotocolerror",
+            "temporarily unavailable",
+            "timed out",
+            "timeout",
+        )
+        return any(t in name or t in msg for t in retryable_tokens)
     
     async def call_llm(self, prompt: str, context: Dict[str, Any] = None) -> str:
         """调用大模型（使用 Model 接口）
@@ -641,8 +684,6 @@ class BaseAgent:
             )
 
         try:
-            self.performance_tracker.record_llm_call(self.name)
-            
             messages = []
             sys_prompt = self.system_prompt or self._get_default_system_prompt()
             if sys_prompt:
@@ -651,8 +692,22 @@ class BaseAgent:
             self.logger.info(
                 f"[{self.name}] LLM request messages: {self._preview_text(json.dumps(messages, ensure_ascii=False))}",
             )
-
-            result = await self.model(messages)
+            max_retries, base_delay = self._llm_retry_config()
+            result = None
+            for attempt in range(max_retries + 1):
+                self.performance_tracker.record_llm_call(self.name)
+                try:
+                    result = await self.model(messages)
+                    break
+                except Exception as e:
+                    if not self._is_retryable_llm_error(e) or attempt >= max_retries:
+                        raise
+                    delay = base_delay * (2 ** attempt)
+                    self.logger.warning(
+                        f"[{self.name}] LLM connection issue, retrying ({attempt + 1}/{max_retries}) after {delay:.1f}s: "
+                        f"{type(e).__name__}: {self._safe_error_text(e)}",
+                    )
+                    await asyncio.sleep(delay)
 
             # 兼容流式输出：result 可能是 AsyncGenerator[ChatResponse]
             if hasattr(result, "__aiter__"):
@@ -679,6 +734,10 @@ class BaseAgent:
         except Exception as e:
             error_msg = f"LLM call failed: {self._safe_error_text(e)}"
             self.logger.error(error_msg)
+            self.logger.debug(
+                f"[{self.name}] LLM exception detail: type={type(e).__name__}, repr={e!r}, "
+                f"traceback={''.join(traceback.format_exception(type(e), e, e.__traceback__, limit=12))}",
+            )
             raise RuntimeError(error_msg) from e
     
     async def call_react_agent(self, prompt: str, context: Dict[str, Any] = None) -> str:

@@ -1,4 +1,4 @@
-# Requirement Analyst Agent Configuration
+﻿# Requirement Analyst Agent Configuration
 # 负责需求澄清和问题生成
 # yaml-language-server: $schema=https://json-schema.org/draft/2020-12/schema
 
@@ -11,7 +11,7 @@ model:
   react_max_rounds: 2
   use_react: false
   config:
-    model_name: Qwen/Qwen3.5-27B
+    model_name: qwen.qwen3-235b-a22b-2507-v1:0
     temperature: 0.7
     max_tokens: 4096
   enable_thinking: false

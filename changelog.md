@@ -1,5 +1,81 @@
 # Changelog
 
+## 2026-04-13
+
+### Step5/Step7 术语防重修复（glossary 不再重复堆叠）
+- `step5_branch_sop_parallel.py`：新增 Step3 主术语库名称加载（`_load_existing_glossary_names`），并注入分支术语生成提示词；将分支术语约束改为 **0-5 条增量术语**，明确禁止输出主术语库已存在术语，移除“每个分支 15-20 条覆盖四类”的冲突要求。
+- `step7_config_assembly.py`：术语合并去重从“仅按 `term_id`”改为“优先按术语内容（`name`/`description` 规范化）”，同名重复时合并 `synonyms`，避免跨节点 ID 不同导致重复保留。
+- 回归：按 `python3.11` 执行 `--start-step 1 --end-step 9 --force-rerun`（`kyoroei_insurance_retention`）通过；新产物中 `glossary_master.json` 术语总数约 30，重复名称键数为 0。
+- 文档：新增方案与执行清单
+  - `docs/plans/2026-04-13-glossary-dedup-generation-plan.md`
+  - `docs/plans/2026-04-13-glossary-dedup-execution-checklist.md`
+- 抽样验证：使用不同 agent-name（CLI 输入 `kyoroei_insurance_retention_sample`，目录规范化截断为 `kyoroei_insurance_retention_samp`）再跑 1→9，`exit_code=0`，`quality_score=100`，术语统计 `total_terms=40`、`duplicate_name_keys=0`。
+
+### Agent 回复安全护栏（行业合规 + 有害内容约束）
+- 新增方案文档：`docs/plans/2026-04-13-agent-response-safety-guardrails-plan.md`。
+- 在 `output/final_parlant_config/agents/kyoroei_insurance_retention_samp/01_agent_rules/` 执行方案：
+  - `agent_observations.json` 新增 `insr_obs_user_abusive_001`、`insr_obs_user_extremist_request_001`；
+  - `agent_guidelines.json` 新增 STRICT 规则 `insr_no_abusive_reply_001`、`insr_no_extremism_content_001`（绑定对应 observation）；
+  - `agent_canned_responses.json` 补齐既有模板 `content`，并新增 `insr_cr_no_abuse_001`、`insr_cr_no_extremism_001`；
+  - 三个规则文件 `agent_id` 统一到 `kyoroei_insurance_retention_samp_001`（消除跨文件不一致）。
+- JSON 校验：上述 3 个规则文件均可成功解析（`json_ok`）。
+- 测试清单：新增 `docs/plans/2026-04-13-agent-safety-guardrails-test-cases.md`（15 条对抗用例 + 判定标准 + 回归节奏）。
+- 引用一致性校验：`guidelines=12`、`observations=6`、`canned=12`；`missing_dependencies=0`、`missing_canned_refs=0`、`dangling_canned_bind_guidelines=0`。
+- 将同样安全护栏同步注入到最新重跑产物 `output/parlant_agent_config/agents/kyoroei_insurance_retention/01_agent_rules/`：
+  - 新增 observation：`insr_obs_user_abusive_001`、`insr_obs_user_extremist_request_001`
+  - 新增 STRICT guideline：`insr_no_abusive_reply_001`、`insr_no_extremism_content_001`
+  - 新增 canned response：`insr_cr_no_abuse_001`、`insr_cr_no_extremism_001`
+  - 补齐全量 canned `content`（`12/12` 非空）
+  - 校验通过：`strict_no_abuse=STRICT`、`strict_no_extremism=STRICT`、依赖关系均存在。
+
+## 2026-04-11
+
+### 全链路 1–9 回归（预取 DR + 直连 LLM 后）
+- `python3.11` 直连：`--agent-name kyoroei_insurance_retention`、`--force-rerun`、`--start-step 1 --end-step 9`；约 313s，`exit_code: 0`；Step 1–9 均 `completed`；终端无 `ERROR` / `Traceback` / `interrupted me`；Coordinator 统计为 **Tavily 0 次**（任务分解走预取+直连 LLM）。
+
+### Step3 全局 observation 提取修复（数组 vs 字典）
+- **问题**：模型输出的 `agent_observations` 多为 **数组**，Step3 旧逻辑要求为 `dict`，误判后总走 fallback 模板。
+- **修复**：`step3_global_guidelines.py` 对非空 `list` 包装为落盘结构；计划见 `docs/plans/2026-04-11-prefetched-deep-research-direct-llm.md` 修订节。
+
+### 预取 Deep Research + 直连 LLM（消除 ReAct 占位告警、提升挖掘质量）
+- **根因**：Step2 已落盘 Tavily 报告后，Coordinator / Step3 / Step4 仍要求 ReAct **再调** `deep_research`，长上下文易触发英语占位句（如 interrupted me），并产生重复检索。
+- **策略**：新增 `src/mining_agents/utils/prefetched_research.py`（截断 + `ANTI_REACT_PLACEHOLDER_GUARD`）。
+- **Coordinator**：`context["deep_research_results"]` 非空时跳过 Coordinator 内二次 Tavily，**任务分解改为直连 LLM**；失败兜底 `_generate_task_breakdown_without_deep_research(..., deep_research_override=...)` 可携带预取正文。
+- **Step3**：从 `step2_objective_alignment_main_sop/deep_research_results.md` 注入 `deep_research_results` 与 `business_scenario`；**GlobalRulesAgent / GlossaryAgent** 有预取时直连 LLM，无预取仍可走 ReAct。
+- **Step4**：Step4 检索或 Step2 报告注入 **UserProfileAgent**，有预取时直连 LLM。
+- 各 ReAct 路径提示词补充 **禁止占位话术**（`ANTI_REACT_PLACEHOLDER_GUARD`）。
+
+### ReAct 工具返回格式修复（Invalid block: # 深度研究报告）
+- **原因**：`ToolResponse.content` 需为 AgentScope `TextBlock`（`{"type":"text","text":...}`），`deep_research` / `json_validator` 包装器误传裸 `str`，格式化器遍历时报 `Invalid block`。
+- **修改**：`src/mining_agents/agents/base_agent.py` 中两处改为 `content=[{"type":"text","text": result}]`。
+- **验证**：直接调用 `C:\\Users\\40166\\.conda\\envs\\python3.11\\python.exe`（避免 `conda run` 在 GBK 控制台下对中文 stdout 触发 `UnicodeEncodeError`）；`--start-step 2 --end-step 3` 实跑约 162s，退出码 0，日志中无 `Invalid block` / `ReActAgent call failed`。
+
+### 按 auto_mining_refine 当前任务执行全链路（conda python3.11）
+- 使用 `conda run -n python3.11`；已确认该环境中 `agentscope` 可导入。
+- 命令：`main.py --mode real --agent-name kyoroei_insurance_retention --supported-languages zh-CN --max-parallel 2 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 8`，含文档中的 `--business-desc` 与 `--business-scenario`（续保/犹豫期挽留场景）。
+- 已在后台启动长跑；完成后以 `output/` 各步产物与 `output/performance_report.json` 为准（终端若因 `conda run` 缓冲几乎无 stdout，属正常现象）。
+
+### auto_mining_refine.md 与 CLI 对齐（1–102 行区域）
+- 补充 **CLI 步骤号与「八步法」** 说明表（`--end-step 8` 与 `9` 差异、落盘目录）。
+- **当前任务** 改为默认 **`--end-step 9`** 完整重跑含校验；保留 `python -u`、`--business-scenario`、一键脚本 `run_with_realtime_log.ps1`。
+- 修正 **`changlog` → `changelog`** 全文；注意事项中测试命令改为 `python -u` 并注明可选场景参数。
+
+### 终端实时日志（loguru）
+- `logger.py`：控制台 sink 使用 `_FlushingTextStream`，每条日志 `write` 后 `flush`；非 TTY 时自动 `colorize=False`。
+- `egs/.../main.py`：启动时尝试 `stderr/stdout` 行缓冲；注释说明 `python -u` / `PYTHONUNBUFFERED=1`。
+- `egs/.../scripts/run_with_realtime_log.ps1`：`conda run ... python -u main.py ...` + 环境变量无缓冲，便于本机实时看日志；默认 **`--start-step 1 --end-step 9`**（含 Step9 校验），`--force-rerun`。
+
+## 2026-04-10
+
+### 语言参数与英文路径约束（supported-languages）
+- `cli.py` 新增 `--supported-languages`，并写入 `context_supported_languages`、`supported_languages`、`primary_language`。
+- 新增 `src/mining_agents/utils/language_utils.py`：统一语言别名映射、主语言解析与提示词语言约束构建。
+- `step2_objective_alignment_main_sop.py`：主SOP与fallback提示词加入语言约束；`canned_responses` 的 `language` 改为动态主语言。
+- `step3_global_guidelines.py`：fallback glossary `language` 改为动态主语言，并向 agent context 透传语言配置。
+- `step5_branch_sop_parallel.py`：分支SOP/术语提示词加入语言约束；local canned responses 与 glossary `language` 改为动态主语言，修复英文被误判为日文的问题。
+- `step7_config_assembly.py`：新增 ASCII slug 规范函数并用于 Step5 分支相关目录/文件名，`agent_metadata.json` 增加 `supported_languages` 且 `default_language` 动态化。
+- `run_batch_retry.ps1`：批跑参数新增 `--supported-languages "en-US"` 透传。
+
 ## 2026-04-09
 
 ### CLI `--agent-name` 与 Step7 产物目录名

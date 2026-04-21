@@ -220,11 +220,11 @@ def build_core_engine(
     async def wrapped_step8_validation_handler(context):
         return await step8_validation_handler(context, orchestrator)
 
-    step_manager.register_step_handler(1, wrapped_requirement_clarification_handler)
-    # v2（8 步法）迁移期映射：
-    # - 2-5 暂时复用既有 5 步实现，先保证链路可跑通
-    # - 6-8 先用 stub 占位，后续逐步替换为真实实现
-    step_manager.register_step_handler(2, wrapped_step2_objective_alignment_handler)
+    # 新流程映射（按 auto_mining_refine）：
+    # - Step1: 主SOP生成与冻结（原 step2_objective_alignment_main_sop）
+    # - Step2: 基于主SOP生成澄清问题并人工确认（原 requirement_clarification）
+    step_manager.register_step_handler(1, wrapped_step2_objective_alignment_handler)
+    step_manager.register_step_handler(2, wrapped_requirement_clarification_handler)
     step_manager.register_step_handler(3, wrapped_step3_global_guidelines_handler)
     step_manager.register_step_handler(4, wrapped_step4_user_profiles_handler)
     step_manager.register_step_handler(5, wrapped_step5_branch_sop_parallel_handler)

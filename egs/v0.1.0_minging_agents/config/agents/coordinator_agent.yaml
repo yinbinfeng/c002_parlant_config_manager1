@@ -1,4 +1,4 @@
-# Coordinator Agent Configuration
+﻿# Coordinator Agent Configuration
 # 负责整合各方意见并生成任务分解方案
 # yaml-language-server: $schema=https://json-schema.org/draft/2020-12/schema
 
@@ -11,7 +11,7 @@ model:
   react_max_rounds: 5
   use_react: true
   config:
-    model_name: Qwen/Qwen3.5-397B-A17B-FP8
+    model_name: qwen.qwen3-235b-a22b-2507-v1:0
     temperature: 0.7
     max_tokens: 4096
   enable_thinking: false
@@ -114,6 +114,7 @@ task_prompts:
     你是任务架构研究员。请围绕以下业务场景，产出“客服 Agent 任务分解方案”的研究资料。
     报告必须覆盖：主流程阶段划分、合规约束与禁止事项、用户拒绝/异议/中断信号、工具边界与依赖关系。
     业务描述={business_desc}
+    具体业务场景={business_scenario}
 
   # Mock 模式任务分解提示词
   mock_task_breakdown: |
@@ -121,6 +122,7 @@ task_prompts:
 
     ## 输入信息
     - 业务描述：{business_desc}
+    - 具体业务场景（若已指定请优先贴合）：{business_scenario}
     - 需求澄清阶段问题数量：{step1_question_count}
     - 多维度分析阶段专家意见数量：{step2_expert_opinion_count}
     - 多维度分析阶段用户关切数量：{step2_user_concern_count}
@@ -160,6 +162,9 @@ task_prompts:
   llm_task_breakdown: |
     ## 业务描述
     {business_desc}
+
+    ## 具体业务场景（若已指定，主干 journey / 组件拆分须优先服务此场景）
+    {business_scenario}
 
     ## Deep Research 行业研究结果
     {deep_research_results}

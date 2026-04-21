@@ -1,4 +1,4 @@
-# prj/v0.1.0_minging_agents/config/system_config.yaml
+﻿# prj/v0.1.0_minging_agents/config/system_config.yaml
 # Mining Agents v0.1.0 - Complete 8-Step Configuration
 
 # =============================================================================
@@ -17,10 +17,11 @@ concurrency:
 # v2 并发参数
 max_parallel_step5_nodes: 2      # 节点任务组最大并发数（调试提速：串行避免429）
 max_parallel_edge_cases: 1       # Step6 边缘场景并发上限（调试提速：串行）
+max_edge_cases_per_node: 1       # Step6 每个节点最多保留边缘场景数（建议 1，范围 1~3）
 
 # Step Control
-start_step: 1                 # Starting step (1-8)
-end_step: 8                   # Ending step (1-8)
+start_step: 1                 # Starting step (1-9)
+end_step: 9                   # Ending step (1-9)
 force_rerun: false            # Force rerun completed steps
 continue_on_error: false      # Continue on error
 
@@ -52,8 +53,8 @@ openai:
   api_key_env: OPENAI_API_KEY
   # 可选：兼容 OpenAI API 的网关地址（同样建议走环境变量）
   base_url_env: OPENAI_BASE_URL
-  # 模型名称配置
-  model_name: Qwen/Qwen3.5-397B-A17B-FP8  # 主模型名称
+  # 模型名称配置 Qwen/Qwen3-235B-A22B-Instruct-2507:DashScope
+  model_name: qwen.qwen3-235b-a22b-2507-v1:0  # 主模型名称
   enable_thinking: false              # 模型思考模式（关闭）
   request_timeout_sec: 180            # 通用 Agent 大模型请求超时（秒）
   # Embedding 模型配置
@@ -62,7 +63,7 @@ openai:
 # Deep Research Tool Configuration
 deep_research:
   enabled: true                    # 是否启用 Deep Research 功能
-  model_name: Qwen/Qwen3.5-397B-A17B-FP8   # Deep Research 专用模型名称 Qwen/Qwen3.5-27B
+  model_name: qwen.qwen3-235b-a22b-2507-v1:0   # Deep Research 专用模型名称 Qwen/Qwen3.5-27B
   enable_thinking: false           # Deep Research 模型思考模式（关闭）
   pool_size: 1                     # Deep Research 实例池大小（>1 开启并发分发）
   step1_query_count: 1             # Step1 查询条数（默认 1；可按需增大到 2/3）
@@ -114,9 +115,63 @@ step8_quality_gate:
   rework_restart_step: 5          # 返工从哪一步重跑（建议 5 或 3，按团队口径选择）
   max_rework_rounds: 1            # Step8 返工最多轮数（避免无限回路）
 
+# Step8 组装门控（可选：默认开启）
+# - 对应 step7_config_assembly.py（流程中的 Step8）
+# - 按 integration_issues 数量决定是否回跳返工
+step8_assembly_gate:
+  enabled: true                   # 启用后，当整合问题数超阈值触发返工
+  max_integration_issues: 0       # 允许的整合问题上限（调试可放宽）
+  rework_restart_step: 5          # 返工起点（建议回到 Step5）
+  max_rework_rounds: 1            # 最大返工轮数
+
 # Step8 自动修复（可选：默认关闭）
 step8_auto_fix_json:
   enabled: false                  # 是否把 json_repair 修复结果回写到原 JSON 文件
+
+# Guideline 质量策略（Step3/Step5 过滤 + Step9 校验共用）
+guideline_quality:
+  min_condition_length: 6
+  # condition 命中以下正则时，判定为“模糊不可执行”
+  vague_condition_patterns:
+    - "^必要时"
+    - "^适当时"
+    - "^视情况"
+    - "^根据情况"
+    - "^酌情"
+    - "^尽量"
+    - "^可考虑"
+    - "^一般来说"
+    - "^通常"
+    - "^有需要时"
+    - "^if needed\\b"
+    - "^if appropriate\\b"
+    - "^when appropriate\\b"
+    - "^as needed\\b"
+    - "^in general\\b"
+  # condition 至少应包含一个触发语义关键词，否则视为模糊
+  trigger_keywords:
+    - "当"
+    - "若"
+    - "如果"
+    - "进入"
+    - "检测到"
+    - "用户"
+    - "系统"
+    - "状态"
+    - "完成"
+    - "失败"
+    - "超时"
+    - "拒绝"
+    - "同意"
+    - "if "
+    - "when "
+    - "upon "
+    - "user "
+    - "system "
+    - "state "
+    - "timeout"
+    - "failed"
+    - "success"
 
 # Logging Configuration
 logging:

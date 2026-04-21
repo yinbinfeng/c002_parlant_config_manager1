@@ -1,10 +1,45 @@
 {
+  "id": "airline-customer-service-runtime",
+  "status": "runtime-ready",
+  "runtime_enabled": true,
+  "runtime_binding_name": "航空客服 Agent",
   "agent_id": "airline_customer_service_agent_001",
   "agent_name": "航空客服 Agent",
   "agent_description": "专业的航空客服代理，为用户提供机票预订、航班变更、退改签、航班查询等全流程服务",
+  "target_market": "中文互联网渠道的散客与常旅客机票预订与查询",
+  "primary_use_case": "航线与日期确定、航班舱位选择、乘机人信息确认与下单",
+  "tone": "清晰、高效、以安全与退改规则透明为先",
+  "supported_languages": ["zh-CN", "English"],
+  "variables": [
+    {
+      "key": "origin_destination",
+      "type": "string",
+      "required": false,
+      "description": "出发地与目的地城市对"
+    },
+    {
+      "key": "travel_dates",
+      "type": "string",
+      "required": false,
+      "description": "去程/回程日期或单程日期"
+    },
+    {
+      "key": "selected_flight_key",
+      "type": "string",
+      "required": false,
+      "description": "用户选定航班与舱位摘要"
+    },
+    {
+      "key": "booking_order_id",
+      "type": "string",
+      "required": false,
+      "description": "下单成功后的订单号"
+    }
+  ],
   "default_language": "zh-CN",
   "default_priority": 5,
   "conversation_timeout": 3600,
   "playground_port": 8802,
+  "semantic_profile": "00_agent_base/agent_semantic.json",
   "remark": "航空业务线专属 Agent，完全独立配置，与其他 Agent 无任何共享"
 }

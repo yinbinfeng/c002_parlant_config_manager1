@@ -372,9 +372,11 @@ class SessionManager:
 
             result = asyncio.run(_run())
 
-            # 从 step1_questions.json 优先读取结构化问题
-            step1_dir = step_manager.get_step_output_dir(1)
-            questions_json = step1_dir / "step1_questions.json"
+            # 从 Step2 目录的 step2_questions.json 优先读取结构化问题（兼容 step1_questions.json）
+            clar_dir = step_manager.get_step_output_dir(2)
+            questions_json = clar_dir / "step2_questions.json"
+            if not questions_json.exists():
+                questions_json = clar_dir / "step1_questions.json"
             questions = []
             if questions_json.exists():
                 try:

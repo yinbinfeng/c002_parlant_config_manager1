@@ -12,9 +12,12 @@ UserProfileAgent:
 from __future__ import annotations
 
 from typing import Any, Dict
+import json
 from json_repair import repair_json
 
 from .base_agent import BaseAgent
+from ..utils.business_context import apply_business_placeholders, placeholder_business_scenario
+from ..utils.prefetched_research import ANTI_REACT_PLACEHOLDER_GUARD, truncate_research_text
 
 
 class UserProfileAgent(BaseAgent):
@@ -41,27 +44,114 @@ class UserProfileAgent(BaseAgent):
         industry = context.get("industry", "通用")
         global_objective = context.get("global_objective", "")
         if template:
+            t = apply_business_placeholders(
+                template,
+                business_desc=str(business_desc),
+                business_scenario=context.get("business_scenario"),
+            )
             return (
-                template.replace("{task}", str(task))
-                .replace("{business_desc}", str(business_desc))
+                t.replace("{task}", str(task))
                 .replace("{core_goal}", str(core_goal))
                 .replace("{industry}", str(industry))
                 .replace("{global_objective}", str(global_objective))
             )
+        bs = placeholder_business_scenario(context.get("business_scenario"))
         return (
             "请围绕该业务场景输出用户画像研究报告，覆盖：用户分群维度、行为信号、"
             "可判定标签、异议/痛点模式、合规注意事项。"
-            f" 业务描述={business_desc}；核心目标={core_goal}；行业={industry}"
+            f" 业务描述={business_desc}；具体业务场景={bs}；核心目标={core_goal}；行业={industry}"
         )
+
+    def _extract_main_node_hints(self, context: Dict[str, Any]) -> list[str]:
+        hints: list[str] = []
+        backbone = context.get("main_sop_backbone") or {}
+        states = backbone.get("sop_states") if isinstance(backbone, dict) else []
+        if isinstance(states, list):
+            for st in states:
+                if not isinstance(st, dict):
+                    continue
+                sid = str(st.get("state_id", "") or "").strip()
+                sname = str(st.get("state_name", "") or "").strip()
+                if sid or sname:
+                    hints.append(f"{sid}:{sname}")
+        if hints:
+            return hints[:12]
+        markdown = str(context.get("main_sop_markdown", "") or "")
+        for line in markdown.splitlines():
+            text = line.strip()
+            if text.startswith("## "):
+                hints.append(text.replace("## ", "", 1))
+        return hints[:12]
+
+    def _build_grounding_block(self, context: Dict[str, Any]) -> str:
+        node_hints = self._extract_main_node_hints(context)
+        clarification_answers = context.get("clarification_answers_flat") or {}
+        inferred_industry = str(context.get("inferred_industry", "generic") or "generic")
+        inferred_scenarios = context.get("inferred_scenarios") or []
+        industry_evidence = context.get("industry_evidence") or []
+        scenario_evidence = context.get("scenario_evidence") or []
+        answer_items = []
+        if isinstance(clarification_answers, dict):
+            for k, v in clarification_answers.items():
+                if len(answer_items) >= 8:
+                    break
+                answer_items.append(f"- {k}: {str(v)[:80]}")
+        return (
+            "【业务锚点（必须用于画像设计）】\n"
+            f"0) 行业推断：{inferred_industry}；场景推断：{json.dumps(inferred_scenarios, ensure_ascii=False)}\n"
+            f"0.1) 行业证据：{json.dumps(industry_evidence, ensure_ascii=False)}\n"
+            f"0.2) 场景证据：{json.dumps(scenario_evidence, ensure_ascii=False)}\n"
+            f"1) 主干节点参考：{json.dumps(node_hints, ensure_ascii=False)}\n"
+            f"2) 澄清问答参考：\n{chr(10).join(answer_items) if answer_items else '- 无'}\n"
+            "3) 输出要求：每个segment必须有可执行metadata_rules、非空custom_variables，"
+            "并在preferred_journeys中体现与主干/分支节点相关的路径。\n"
+            "4) 禁止输出行业无关的通用画像；必须显式体现上述行业/场景证据。"
+        )
+
+    def _is_low_value_profiles(self, profiles: Dict[str, Any]) -> bool:
+        if not isinstance(profiles, dict):
+            return True
+        segments = profiles.get("user_segments") or []
+        personas = profiles.get("personas") or []
+        if not isinstance(segments, list) or len(segments) < 3:
+            return True
+        if not isinstance(personas, list) or len(personas) < 2:
+            return True
+        generic_keywords = ("新用户", "进行中用户", "高合规风险用户", "通用业务流程", "generic", "fallback")
+        remark = str(profiles.get("remark", "") or "")
+        if any(k in remark for k in generic_keywords):
+            return True
+        low_value_hits = 0
+        for seg in segments:
+            if not isinstance(seg, dict):
+                low_value_hits += 1
+                continue
+            segment_name = str(seg.get("segment_name", "") or "")
+            if any(k in segment_name for k in generic_keywords):
+                low_value_hits += 1
+            md_rules = ((seg.get("definition") or {}).get("metadata_rules") if isinstance(seg.get("definition"), dict) else {}) or {}
+            custom_vars = seg.get("custom_variables") or {}
+            journeys = seg.get("preferred_journeys") or []
+            if not isinstance(md_rules, dict) or not md_rules:
+                low_value_hits += 1
+            if not isinstance(custom_vars, dict) or not custom_vars:
+                low_value_hits += 1
+            if not isinstance(journeys, list) or not journeys:
+                low_value_hits += 1
+        return low_value_hits >= max(3, len(segments))
 
     async def _fallback_template_fill(self, task: str, context: Dict[str, Any]) -> Dict[str, Any] | None:
         business_desc = context.get("business_desc", "")
         core_goal = context.get("core_goal", business_desc[:200] if business_desc else "")
+        grounding = self._build_grounding_block(context)
         prompt = (
             "你需要按固定JSON模板填充字段并决定数组数量。\n"
             "要求：user_segments 3-6 个，personas 2-4 个；内容必须贴合业务，不得引入无关行业。\n"
+            "禁止出现“新用户/进行中用户/高合规风险用户”等通用分群命名。\n"
+            "每个segment必须提供至少2条metadata_rules和至少2个custom_variables。\n"
             "仅输出 JSON，不要解释。\n\n"
             f"任务: {task}\n业务描述: {business_desc}\n核心目标: {core_goal}\n\n"
+            f"{grounding}\n\n"
             "JSON模板:\n"
             "{\n"
             '  "agent_id": "xxx_agent_001",\n'
@@ -113,9 +203,12 @@ class UserProfileAgent(BaseAgent):
         fmt_vars = _SafeDict(
             task=task,
             business_desc=business_desc,
+            business_scenario=placeholder_business_scenario(context.get("business_scenario")),
             core_goal=core_goal,
             industry=industry,
             global_objective=global_objective,
+            inferred_industry=context.get("inferred_industry", "generic"),
+            inferred_scenarios=json.dumps(context.get("inferred_scenarios", []), ensure_ascii=False),
         )
 
         if react_prompt_template:
@@ -141,8 +234,27 @@ class UserProfileAgent(BaseAgent):
             "3) 基于研究证据输出最终 parlant JSON；\n"
             "4) 最终输出前可调用 json_validator 自检；\n"
             "5) 最终回答只允许 JSON 本体，不要解释文本/代码块。\n"
+            + ANTI_REACT_PLACEHOLDER_GUARD
         )
-        response = await self.call_react_agent(react_prompt + react_guard, context)
+
+        prefetched_dr = (context.get("deep_research_results") or "").strip()
+        grounding_block = self._build_grounding_block(context)
+        if prefetched_dr:
+            dr_text = truncate_research_text(prefetched_dr)
+            full_prompt = (
+                f"{react_prompt}\n\n"
+                f"## 用户画像 Deep Research（流水线已预取，禁止再调用 deep_research 工具）\n\n{dr_text}"
+                f"\n\n{grounding_block}\n"
+                "\n\n【执行流程约束】**禁止调用 deep_research**；仅输出 JSON。\n"
+                + ANTI_REACT_PLACEHOLDER_GUARD
+            )
+            self.logger.info(
+                "UserProfileAgent：使用预取 Deep Research（{} chars），直连 LLM，跳过 ReAct 工具调用",
+                len(dr_text),
+            )
+            response = await self.call_llm(full_prompt, context)
+        else:
+            response = await self.call_react_agent(react_prompt + react_guard, context)
 
         result: Any = None
         
@@ -169,18 +281,25 @@ class UserProfileAgent(BaseAgent):
                 break
 
         if isinstance(result, dict):
-            self.logger.info("Successfully generated user profiles with ReAct")
-            return {
-                "user_profiles": result,
-                "message": "User profiles generated successfully",
-            }
+            if self._is_low_value_profiles(result):
+                self.logger.warning("UserProfileAgent produced low-value generic profiles, switching to template-fill fallback")
+                result = None
+            else:
+                self.logger.info("Successfully generated user profiles with ReAct")
+                return {
+                    "user_profiles": result,
+                    "message": "User profiles generated successfully",
+                }
 
-        fb = await self._fallback_template_fill(task, context)
-        if isinstance(fb, dict):
-            self.logger.warning("UserProfileAgent fallback template-fill activated")
-            return {
-                "user_profiles": fb,
-                "message": "User profiles generated with template-fill fallback",
-            }
+        if result is None:
+            context_with_grounding = dict(context)
+            context_with_grounding["grounding_block"] = grounding_block
+            fb = await self._fallback_template_fill(task, context_with_grounding)
+            if isinstance(fb, dict):
+                self.logger.warning("UserProfileAgent fallback template-fill activated")
+                return {
+                    "user_profiles": fb,
+                    "message": "User profiles generated with template-fill fallback",
+                }
         raise ValueError("UserProfileAgent failed to parse model output as JSON object")
 

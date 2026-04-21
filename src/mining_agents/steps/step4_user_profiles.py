@@ -20,6 +20,61 @@ import re
 from json_repair import repair_json
 
 from ..utils.logger import logger
+from ..utils.clarification_answers_parser import clarification_payload_to_flat_map
+
+
+def _infer_industry_and_scenario(
+    business_desc: str,
+    business_scenario: str,
+    main_sop_markdown: str,
+    clarification_answers_flat: Dict[str, Any],
+) -> Dict[str, Any]:
+    """从多源输入提取行业/场景证据，用于画像生成锚定。"""
+    text_parts = [
+        str(business_desc or ""),
+        str(business_scenario or ""),
+        str(main_sop_markdown or ""),
+        " ".join([f"{k}:{v}" for k, v in (clarification_answers_flat or {}).items()]),
+    ]
+    corpus = " ".join(text_parts).lower()
+
+    industry_rules = [
+        ("insurance", ["保险", "续保", "保单", "理赔", "退保", "premium", "policy", "insurance"]),
+        ("medical", ["医疗", "问诊", "挂号", "处方", "医院", "doctor", "patient", "clinic"]),
+        ("airline", ["机票", "航班", "改签", "退票", "值机", "flight", "airline", "boarding"]),
+        ("ecommerce", ["电商", "下单", "售后", "退货", "物流", "order", "refund", "shopping"]),
+        ("banking", ["银行", "贷款", "信用卡", "征信", "转账", "bank", "loan", "credit"]),
+        ("debt_collection", ["催收", "欠款", "逾期", "还款", "collection", "overdue", "debt"]),
+    ]
+    scenario_rules = [
+        ("retention", ["挽留", "续保", "流失", "retention", "churn"]),
+        ("outbound_call", ["外呼", "电话营销", "回访", "outbound", "cold call"]),
+        ("clarification", ["澄清", "clarification", "意图识别", "需求确认"]),
+        ("complaint_handling", ["投诉", "不满", "complaint", "escalation"]),
+        ("verification", ["核验", "身份验证", "verification", "kyc"]),
+    ]
+
+    def _score(rules):
+        scored = []
+        for label, kws in rules:
+            hit = 0
+            for kw in kws:
+                if kw.lower() in corpus:
+                    hit += 1
+            if hit > 0:
+                scored.append((label, hit))
+        scored.sort(key=lambda x: x[1], reverse=True)
+        return scored
+
+    top_industries = _score(industry_rules)
+    top_scenarios = _score(scenario_rules)
+
+    return {
+        "inferred_industry": top_industries[0][0] if top_industries else "generic",
+        "inferred_scenarios": [x[0] for x in top_scenarios[:3]],
+        "industry_evidence": top_industries[:3],
+        "scenario_evidence": top_scenarios[:3],
+    }
 
 
 def _build_user_profiles_fallback(business_desc: str) -> Dict[str, Any]:
@@ -205,7 +260,37 @@ async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> 
     output_dir = Path(context.get("output_dir", "./output/step4_user_profile"))
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # 读取可直接锚定业务语义的人工输入（Step1/Step2）
+    step1_main_sop_md = output_base_dir / "step1_objective_alignment_main_sop" / "main_sop.md"
+    main_sop_markdown = ""
+    if step1_main_sop_md.exists():
+        try:
+            main_sop_markdown = step1_main_sop_md.read_text(encoding="utf-8")
+        except Exception:
+            main_sop_markdown = ""
+
+    clarification_answers_flat: Dict[str, Any] = {}
+    step2_answers_json = output_base_dir / "step2_requirement_clarification" / "step2_clarification_answers.json"
+    if step2_answers_json.exists():
+        try:
+            answers_obj = repair_json(step2_answers_json.read_text(encoding="utf-8"), return_objects=True)
+            if isinstance(answers_obj, dict):
+                clarification_answers_flat = clarification_payload_to_flat_map(answers_obj)
+        except Exception:
+            clarification_answers_flat = {}
+
+    industry_scenario_hints = _infer_industry_and_scenario(
+        business_desc=str(context.get("business_desc", "") or ""),
+        business_scenario=str(context.get("business_scenario", "") or ""),
+        main_sop_markdown=main_sop_markdown,
+        clarification_answers_flat=clarification_answers_flat,
+    )
+    inferred_industry = industry_scenario_hints.get("inferred_industry", "generic")
+    inferred_scenarios = industry_scenario_hints.get("inferred_scenarios", []) or []
+    scenario_hint_text = "、".join(str(x) for x in inferred_scenarios[:3]) or "通用交互场景"
+
     # Deep Research（用于画像设计的依据；mock 模式下仍会返回 mock 报告文本）
+    step4_dr_text = ""
     deep_research_tool = (
         orchestrator.get_tool("deep_research")
         if hasattr(orchestrator, "list_tools") and "deep_research" in (orchestrator.list_tools() or [])
@@ -217,7 +302,7 @@ async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> 
             q = (
                 "你是用户画像研究员。请围绕该业务场景产出“可落地分群+persona”研究资料，"
                 "重点包括：分群维度、行为信号、可判定标签、常见异议/痛点、合规边界。"
-                f" 行业={context.get('industry','通用')}；业务描述={business_desc_for_query}"
+                f" 行业={inferred_industry}；场景={scenario_hint_text}；业务描述={business_desc_for_query}"
             )
             report = await deep_research_tool.search(
                 q,
@@ -225,11 +310,20 @@ async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> 
                 caller_agent="Step4_UserProfiles",
                 query_tag="step4_profiles",
             )
+            step4_dr_text = str(report)
             reports_dir = output_dir / "step4_research_reports"
             reports_dir.mkdir(parents=True, exist_ok=True)
-            (reports_dir / "report_01.md").write_text(str(report), encoding="utf-8")
+            (reports_dir / "report_01.md").write_text(step4_dr_text, encoding="utf-8")
         except Exception as e:
             logger.warning(f"Step4 deep research failed: {e}")
+
+    if not step4_dr_text:
+        dr_fallback = output_base_dir / "step2_objective_alignment_main_sop" / "deep_research_results.md"
+        if dr_fallback.exists():
+            try:
+                step4_dr_text = dr_fallback.read_text(encoding="utf-8")
+            except Exception:
+                step4_dr_text = ""
 
     # Mock 模式：生成最小可用的画像配置，避免模型不稳定导致产物为空
     if mock_mode:
@@ -310,14 +404,23 @@ async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> 
 
     agent_ctx = {
         "business_desc": context.get("business_desc", ""),
+        "business_scenario": context.get("business_scenario", "") or "",
         "structured_requirements": context.get("structured_requirements", {}),
         "core_goal": context.get("core_goal", context.get("business_desc", "")[:200]),
-        "industry": context.get("industry", "通用"),
+        "industry": context.get("industry", "通用") if str(context.get("industry", "通用")) != "通用" else inferred_industry,
         "global_objective": context.get("global_objective", ""),
         "main_sop_backbone": context.get("main_sop_backbone", {}),
         "mock_mode": context.get("mock_mode", True),
         "output_dir": str(output_dir),
         "step_num": context.get("step_num"),
+        # Step4/Step2 检索正文：UserProfileAgent 优先直连 LLM，避免 ReAct 重复工具调用
+        "deep_research_results": step4_dr_text or context.get("deep_research_results", "") or "",
+        "main_sop_markdown": main_sop_markdown,
+        "clarification_answers_flat": clarification_answers_flat,
+        "inferred_industry": inferred_industry,
+        "inferred_scenarios": inferred_scenarios,
+        "industry_evidence": industry_scenario_hints.get("industry_evidence", []),
+        "scenario_evidence": industry_scenario_hints.get("scenario_evidence", []),
     }
 
     fallback_used = False

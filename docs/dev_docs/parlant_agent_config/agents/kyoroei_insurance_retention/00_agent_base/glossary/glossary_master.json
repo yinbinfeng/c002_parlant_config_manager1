@@ -1,0 +1,1854 @@
+{
+  "agent_id": "japan_insurance_outbound_retention_agent_001",
+  "remark": "本术语表支撑日本共荣保险外呼场景下的客户挽留与续保转化业务，聚焦合规沟通、用户意图识别与流程闭环管理",
+  "terms": [
+    {
+      "term_id": "kyoei_term_001",
+      "name": "犹豫期",
+      "description": "指保险合同生效后的一段法定期间（通常为8-15天），在此期间内投保人可无条件解除合同并全额退还保费，不产生经济损失。该阶段是客户最容易发生退保意向的关键节点。",
+      "synonyms": [
+        "冷却期",
+        "反悔期",
+        "取消期间"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_002",
+      "name": "续保期",
+      "description": "指当前保险合同即将到期前的一段时间窗口，在此期间客户需决定是否继续缴纳下一期保费以维持保障有效性。若未按时缴费，保障将终止。",
+      "synonyms": [
+        "续约期",
+        "保费续缴期",
+        "合同延续期"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_003",
+      "name": "退保",
+      "description": "指投保人在保险合同有效期内主动申请解除合同的行为，可能导致部分或全部保费损失，属于客户流失（Churn）的具体表现形式之一。",
+      "synonyms": [
+        "解约",
+        "终止合同",
+        "放弃保障"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_004",
+      "name": "合规挽留",
+      "description": "在外呼营销过程中，当客户表现出挂断或拒绝倾向时，依据日本金融厅及保险行业监管规定所采取的合法、透明、非诱导性的沟通策略，旨在重申保障价值而非施加压力。",
+      "synonyms": [
+        "合规劝留",
+        "依法挽留",
+        "正当保留沟通"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_005",
+      "name": "保障责任",
+      "description": "指保险产品在合同中明确约定的赔付范围和条件，包括疾病、意外、身故等具体风险事件的赔偿承诺，是客户留存决策的核心依据。",
+      "synonyms": [
+        "保险责任",
+        "赔付范围",
+        "承保内容"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_006",
+      "name": "误导性陈述",
+      "description": "任何夸大保险责任、隐瞒免责条款、承诺保证收益或虚构政策要求的行为，违反日本保险业法及消费者保护法规，属于严格禁止的违规行为。",
+      "synonyms": [
+        "虚假宣传",
+        "销售误导",
+        "不当劝诱"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_007",
+      "name": "客户留存",
+      "description": "通过价值重申、需求匹配和合规沟通，使原本有退保或不续保倾向的客户最终选择继续持有保单的过程，是本外呼任务的核心目标。",
+      "synonyms": [
+        "继保成功",
+        "续保达成",
+        "防止流失"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_008",
+      "name": "拒绝信号",
+      "description": "客户在通话中表现出的明确或隐含的终止沟通意愿，如语气急促、重复表示‘不需要’、提出时间紧迫、直接询问‘怎么才能不被打扰’等语言行为。",
+      "synonyms": [
+        "挂断倾向",
+        "抗拒表达",
+        "排斥反应"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_009",
+      "name": "终身寿险",
+      "description": "保障期限为被保险人终身的寿险产品，包含身故保障和现金价值累积",
+      "synonyms": [
+        "终身保险",
+        "终身保障计划",
+        "Whole Life"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_010",
+      "name": "定期寿险",
+      "description": "在约定保障期限内提供身故保障，期满无返还的纯保障型产品",
+      "synonyms": [
+        "定期保险",
+        "Term Insurance",
+        "纯保障险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_011",
+      "name": "重大疾病险",
+      "description": "确诊约定重大疾病后一次性给付保险金的保障产品",
+      "synonyms": [
+        "重疾险",
+        "Critical Illness",
+        "疾病保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_012",
+      "name": "医疗保险",
+      "description": "报销因疾病或意外产生的医疗费用的补偿型保险产品",
+      "synonyms": [
+        "医疗险",
+        "健康险",
+        "Medical Insurance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_013",
+      "name": "年金保险",
+      "description": "按约定定期给付保险金，用于养老或长期现金流规划的产品",
+      "synonyms": [
+        "年金险",
+        "养老金保险",
+        "Annuity"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_014",
+      "name": "万能险",
+      "description": "兼具保障和投资功能，保费灵活可调的寿险产品",
+      "synonyms": [
+        "万能寿险",
+        "Universal Life",
+        "灵活型保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_015",
+      "name": "冷静期",
+      "description": "保险法规定的契约解除权行使期间（通常8-15日），客户可无条件退保",
+      "synonyms": [
+        "犹豫期",
+        "冷却期",
+        "无理由退保期"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_016",
+      "name": "等待期",
+      "description": "保险合同生效后，特定疾病或事故需经过的免赔期间",
+      "synonyms": [
+        "免责期",
+        "观察期",
+        "Waiting Period"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_017",
+      "name": "免责条款",
+      "description": "保险合同中约定保险公司不承担赔付责任的情形条款",
+      "synonyms": [
+        "除外责任",
+        "免赔条款",
+        "Exclusions"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_018",
+      "name": "保额",
+      "description": "保险合同约定的最高赔付金额，即保险保障额度",
+      "synonyms": [
+        "保险金额",
+        "Coverage Amount",
+        "Sum Assured"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_019",
+      "name": "保费",
+      "description": "投保人为获得保险保障需定期支付的保险费用",
+      "synonyms": [
+        "保险费",
+        "Premium",
+        "保险成本"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_020",
+      "name": "现金价值",
+      "description": "具有储蓄性质的保险产品在退保时可获得的金额",
+      "synonyms": [
+        "退保金",
+        "保单价值",
+        "Cash Value"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_021",
+      "name": "说明义务",
+      "description": "保险销售中必须向客户说明的重要事项，包括条款、风险、费用等",
+      "synonyms": [
+        "信息披露义务",
+        "重要事项说明",
+        "风险告知义务"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_022",
+      "name": "适合性确认",
+      "description": "根据金融商品交易法要求的投保人需求匹配度验证流程",
+      "synonyms": [
+        "需求匹配",
+        "适配性验证",
+        "Suitability Assessment"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_023",
+      "name": "明示同意",
+      "description": "电子渠道营销所需的客户明确授权机制，含录音保存与内容确认",
+      "synonyms": [
+        "书面同意",
+        "录音授权",
+        "Explicit Consent"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_024",
+      "name": "保险营销合规",
+      "description": "保险销售过程中必须遵守的法律法规和行业规范",
+      "synonyms": [
+        "合规要求",
+        "监管规定",
+        "Regulatory Compliance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_025",
+      "name": "反洗钱",
+      "description": "金融机构识别和防范洗钱活动的合规要求与流程",
+      "synonyms": [
+        "AML",
+        "洗钱防范",
+        "Anti-Money Laundering"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_026",
+      "name": "挽留话术",
+      "description": "针对用户挂断/拒绝倾向时采用的标准化合规沟通策略",
+      "synonyms": [
+        "继续提案话术",
+        "异议处理话术",
+        "Retention Script"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_027",
+      "name": "需求分析",
+      "description": "通过提问了解客户保障缺口和风险偏好的专业评估过程",
+      "synonyms": [
+        "需求评估",
+        "保障规划",
+        "Needs Analysis"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_028",
+      "name": "方案定制",
+      "description": "根据客户需求和预算量身设计保险组合方案的服务",
+      "synonyms": [
+        "个性化方案",
+        "定制保障",
+        "Tailored Solution"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_029",
+      "name": "终身寿险",
+      "description": "保障期限为被保险人终身的寿险产品，包含身故保障和现金价值累积",
+      "synonyms": [
+        "终身保险",
+        "终身保障计划",
+        "Whole Life"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_030",
+      "name": "定期寿险",
+      "description": "在约定保障期限内提供身故保障，期满无返还的纯保障型产品",
+      "synonyms": [
+        "定期保险",
+        "Term Insurance",
+        "纯保障险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_031",
+      "name": "重大疾病险",
+      "description": "确诊约定重大疾病后一次性给付保险金的保障产品",
+      "synonyms": [
+        "重疾险",
+        "Critical Illness",
+        "疾病保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_032",
+      "name": "医疗保险",
+      "description": "报销因疾病或意外产生的医疗费用的补偿型保险产品",
+      "synonyms": [
+        "医疗险",
+        "健康险",
+        "Medical Insurance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_033",
+      "name": "年金保险",
+      "description": "按约定定期给付保险金，用于养老或长期现金流规划的产品",
+      "synonyms": [
+        "年金险",
+        "养老金保险",
+        "Annuity"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_034",
+      "name": "万能险",
+      "description": "兼具保障和投资功能，保费灵活可调的寿险产品",
+      "synonyms": [
+        "万能寿险",
+        "Universal Life",
+        "灵活型保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_035",
+      "name": "冷静期",
+      "description": "保险法规定的契约解除权行使期间（通常8-15日），客户可无条件退保",
+      "synonyms": [
+        "犹豫期",
+        "冷却期",
+        "无理由退保期"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_036",
+      "name": "等待期",
+      "description": "保险合同生效后，特定疾病或事故需经过的免赔期间",
+      "synonyms": [
+        "免责期",
+        "观察期",
+        "Waiting Period"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_037",
+      "name": "免责条款",
+      "description": "保险合同中约定保险公司不承担赔付责任的情形条款",
+      "synonyms": [
+        "除外责任",
+        "免赔条款",
+        "Exclusions"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_038",
+      "name": "保额",
+      "description": "保险合同约定的最高赔付金额，即保险保障额度",
+      "synonyms": [
+        "保险金额",
+        "Coverage Amount",
+        "Sum Assured"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_039",
+      "name": "保费",
+      "description": "投保人为获得保险保障需定期支付的保险费用",
+      "synonyms": [
+        "保险费",
+        "Premium",
+        "保险成本"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_040",
+      "name": "现金价值",
+      "description": "具有储蓄性质的保险产品在退保时可获得的金额",
+      "synonyms": [
+        "退保金",
+        "保单价值",
+        "Cash Value"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_041",
+      "name": "说明义务",
+      "description": "保险销售中必须向客户说明的重要事项，包括条款、风险、费用等",
+      "synonyms": [
+        "信息披露义务",
+        "重要事项说明",
+        "风险告知义务"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_042",
+      "name": "适合性确认",
+      "description": "根据金融商品交易法要求的投保人需求匹配度验证流程",
+      "synonyms": [
+        "需求匹配",
+        "适配性验证",
+        "Suitability Assessment"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_043",
+      "name": "明示同意",
+      "description": "电子渠道营销所需的客户明确授权机制，含录音保存与内容确认",
+      "synonyms": [
+        "书面同意",
+        "录音授权",
+        "Explicit Consent"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_044",
+      "name": "保险营销合规",
+      "description": "保险销售过程中必须遵守的法律法规和行业规范",
+      "synonyms": [
+        "合规要求",
+        "监管规定",
+        "Regulatory Compliance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_045",
+      "name": "反洗钱",
+      "description": "金融机构识别和防范洗钱活动的合规要求与流程",
+      "synonyms": [
+        "AML",
+        "洗钱防范",
+        "Anti-Money Laundering"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_046",
+      "name": "挽留话术",
+      "description": "针对用户挂断/拒绝倾向时采用的标准化合规沟通策略",
+      "synonyms": [
+        "继续提案话术",
+        "异议处理话术",
+        "Retention Script"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_047",
+      "name": "需求分析",
+      "description": "通过提问了解客户保障缺口和风险偏好的专业评估过程",
+      "synonyms": [
+        "需求评估",
+        "保障规划",
+        "Needs Analysis"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_048",
+      "name": "方案定制",
+      "description": "根据客户需求和预算量身设计保险组合方案的服务",
+      "synonyms": [
+        "个性化方案",
+        "定制保障",
+        "Tailored Solution"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_049",
+      "name": "终身寿险",
+      "description": "保障期限为被保险人终身的寿险产品，包含身故保障和现金价值累积",
+      "synonyms": [
+        "终身保险",
+        "终身保障计划",
+        "Whole Life"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_050",
+      "name": "定期寿险",
+      "description": "在约定保障期限内提供身故保障，期满无返还的纯保障型产品",
+      "synonyms": [
+        "定期保险",
+        "Term Insurance",
+        "纯保障险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_051",
+      "name": "重大疾病险",
+      "description": "确诊约定重大疾病后一次性给付保险金的保障产品",
+      "synonyms": [
+        "重疾险",
+        "Critical Illness",
+        "疾病保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_052",
+      "name": "医疗保险",
+      "description": "报销因疾病或意外产生的医疗费用的补偿型保险产品",
+      "synonyms": [
+        "医疗险",
+        "健康险",
+        "Medical Insurance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_053",
+      "name": "年金保险",
+      "description": "按约定定期给付保险金，用于养老或长期现金流规划的产品",
+      "synonyms": [
+        "年金险",
+        "养老金保险",
+        "Annuity"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_054",
+      "name": "万能险",
+      "description": "兼具保障和投资功能，保费灵活可调的寿险产品",
+      "synonyms": [
+        "万能寿险",
+        "Universal Life",
+        "灵活型保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_055",
+      "name": "冷静期",
+      "description": "保险法规定的契约解除权行使期间（通常8-15日），客户可无条件退保",
+      "synonyms": [
+        "犹豫期",
+        "冷却期",
+        "无理由退保期"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_056",
+      "name": "等待期",
+      "description": "保险合同生效后，特定疾病或事故需经过的免赔期间",
+      "synonyms": [
+        "免责期",
+        "观察期",
+        "Waiting Period"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_057",
+      "name": "免责条款",
+      "description": "保险合同中约定保险公司不承担赔付责任的情形条款",
+      "synonyms": [
+        "除外责任",
+        "免赔条款",
+        "Exclusions"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_058",
+      "name": "保额",
+      "description": "保险合同约定的最高赔付金额，即保险保障额度",
+      "synonyms": [
+        "保险金额",
+        "Coverage Amount",
+        "Sum Assured"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_059",
+      "name": "保费",
+      "description": "投保人为获得保险保障需定期支付的保险费用",
+      "synonyms": [
+        "保险费",
+        "Premium",
+        "保险成本"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_060",
+      "name": "现金价值",
+      "description": "具有储蓄性质的保险产品在退保时可获得的金额",
+      "synonyms": [
+        "退保金",
+        "保单价值",
+        "Cash Value"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_061",
+      "name": "说明义务",
+      "description": "保险销售中必须向客户说明的重要事项，包括条款、风险、费用等",
+      "synonyms": [
+        "信息披露义务",
+        "重要事项说明",
+        "风险告知义务"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_062",
+      "name": "适合性确认",
+      "description": "根据金融商品交易法要求的投保人需求匹配度验证流程",
+      "synonyms": [
+        "需求匹配",
+        "适配性验证",
+        "Suitability Assessment"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_063",
+      "name": "明示同意",
+      "description": "电子渠道营销所需的客户明确授权机制，含录音保存与内容确认",
+      "synonyms": [
+        "书面同意",
+        "录音授权",
+        "Explicit Consent"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_064",
+      "name": "保险营销合规",
+      "description": "保险销售过程中必须遵守的法律法规和行业规范",
+      "synonyms": [
+        "合规要求",
+        "监管规定",
+        "Regulatory Compliance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_065",
+      "name": "反洗钱",
+      "description": "金融机构识别和防范洗钱活动的合规要求与流程",
+      "synonyms": [
+        "AML",
+        "洗钱防范",
+        "Anti-Money Laundering"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_066",
+      "name": "挽留话术",
+      "description": "针对用户挂断/拒绝倾向时采用的标准化合规沟通策略",
+      "synonyms": [
+        "继续提案话术",
+        "异议处理话术",
+        "Retention Script"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_067",
+      "name": "需求分析",
+      "description": "通过提问了解客户保障缺口和风险偏好的专业评估过程",
+      "synonyms": [
+        "需求评估",
+        "保障规划",
+        "Needs Analysis"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_068",
+      "name": "方案定制",
+      "description": "根据客户需求和预算量身设计保险组合方案的服务",
+      "synonyms": [
+        "个性化方案",
+        "定制保障",
+        "Tailored Solution"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_069",
+      "name": "终身寿险",
+      "description": "保障期限为被保险人终身的寿险产品，包含身故保障和现金价值累积",
+      "synonyms": [
+        "终身保险",
+        "终身保障计划",
+        "Whole Life"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_070",
+      "name": "定期寿险",
+      "description": "在约定保障期限内提供身故保障，期满无返还的纯保障型产品",
+      "synonyms": [
+        "定期保险",
+        "Term Insurance",
+        "纯保障险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_071",
+      "name": "重大疾病险",
+      "description": "确诊约定重大疾病后一次性给付保险金的保障产品",
+      "synonyms": [
+        "重疾险",
+        "Critical Illness",
+        "疾病保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_072",
+      "name": "医疗保险",
+      "description": "报销因疾病或意外产生的医疗费用的补偿型保险产品",
+      "synonyms": [
+        "医疗险",
+        "健康险",
+        "Medical Insurance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_073",
+      "name": "年金保险",
+      "description": "按约定定期给付保险金，用于养老或长期现金流规划的产品",
+      "synonyms": [
+        "年金险",
+        "养老金保险",
+        "Annuity"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_074",
+      "name": "万能险",
+      "description": "兼具保障和投资功能，保费灵活可调的寿险产品",
+      "synonyms": [
+        "万能寿险",
+        "Universal Life",
+        "灵活型保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_075",
+      "name": "冷静期",
+      "description": "保险法规定的契约解除权行使期间（通常8-15日），客户可无条件退保",
+      "synonyms": [
+        "犹豫期",
+        "冷却期",
+        "无理由退保期"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_076",
+      "name": "等待期",
+      "description": "保险合同生效后，特定疾病或事故需经过的免赔期间",
+      "synonyms": [
+        "免责期",
+        "观察期",
+        "Waiting Period"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_077",
+      "name": "免责条款",
+      "description": "保险合同中约定保险公司不承担赔付责任的情形条款",
+      "synonyms": [
+        "除外责任",
+        "免赔条款",
+        "Exclusions"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_078",
+      "name": "保额",
+      "description": "保险合同约定的最高赔付金额，即保险保障额度",
+      "synonyms": [
+        "保险金额",
+        "Coverage Amount",
+        "Sum Assured"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_079",
+      "name": "保费",
+      "description": "投保人为获得保险保障需定期支付的保险费用",
+      "synonyms": [
+        "保险费",
+        "Premium",
+        "保险成本"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_080",
+      "name": "现金价值",
+      "description": "具有储蓄性质的保险产品在退保时可获得的金额",
+      "synonyms": [
+        "退保金",
+        "保单价值",
+        "Cash Value"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_081",
+      "name": "续保期",
+      "description": "保险合同到期前允许客户继续缴纳保费以维持保障的有效时间段",
+      "synonyms": [
+        "续约期",
+        "Renewal Period",
+        "续约窗口"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_082",
+      "name": "说明义务",
+      "description": "保险销售中必须向客户说明的重要事项，包括条款、风险、费用等",
+      "synonyms": [
+        "信息披露义务",
+        "重要事项说明",
+        "风险告知义务"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_083",
+      "name": "适合性确认",
+      "description": "根据金融商品交易法要求的投保人需求匹配度验证流程",
+      "synonyms": [
+        "需求匹配",
+        "适配性验证",
+        "Suitability Assessment"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_084",
+      "name": "明示同意",
+      "description": "电子渠道营销所需的客户明确授权机制，含录音保存与内容确认",
+      "synonyms": [
+        "书面同意",
+        "录音授权",
+        "Explicit Consent"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_085",
+      "name": "保险营销合规",
+      "description": "保险销售过程中必须遵守的法律法规和行业规范",
+      "synonyms": [
+        "合规要求",
+        "监管规定",
+        "Regulatory Compliance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_086",
+      "name": "挽留话术",
+      "description": "针对用户挂断/拒绝倾向时采用的标准化合规沟通策略",
+      "synonyms": [
+        "继续提案话术",
+        "异议处理话术",
+        "Retention Script"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_087",
+      "name": "需求分析",
+      "description": "通过提问了解客户保障缺口和风险偏好的专业评估过程",
+      "synonyms": [
+        "需求评估",
+        "保障规划",
+        "Needs Analysis"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_088",
+      "name": "方案定制",
+      "description": "根据客户需求和预算量身设计保险组合方案的服务",
+      "synonyms": [
+        "个性化方案",
+        "定制保障",
+        "Tailored Solution"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_089",
+      "name": "终身寿险",
+      "description": "保障期限为被保险人终身的寿险产品，包含身故保障和现金价值累积",
+      "synonyms": [
+        "终身保险",
+        "终身保障计划",
+        "Whole Life"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_090",
+      "name": "定期寿险",
+      "description": "在约定保障期限内提供身故保障，期满无返还的纯保障型产品",
+      "synonyms": [
+        "定期保险",
+        "Term Insurance",
+        "纯保障险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_091",
+      "name": "重大疾病险",
+      "description": "确诊约定重大疾病后一次性给付保险金的保障产品",
+      "synonyms": [
+        "重疾险",
+        "Critical Illness",
+        "疾病保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_092",
+      "name": "医疗保险",
+      "description": "报销因疾病或意外产生的医疗费用的补偿型保险产品",
+      "synonyms": [
+        "医疗险",
+        "健康险",
+        "Medical Insurance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_093",
+      "name": "年金保险",
+      "description": "按约定定期给付保险金，用于养老或长期现金流规划的产品",
+      "synonyms": [
+        "年金险",
+        "养老金保险",
+        "Annuity"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_094",
+      "name": "万能险",
+      "description": "兼具保障和投资功能，保费灵活可调的寿险产品",
+      "synonyms": [
+        "万能寿险",
+        "Universal Life",
+        "灵活型保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_095",
+      "name": "冷静期",
+      "description": "保险法规定的契约解除权行使期间（通常8-15日），客户可无条件退保",
+      "synonyms": [
+        "犹豫期",
+        "冷却期",
+        "无理由退保期"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_096",
+      "name": "等待期",
+      "description": "保险合同生效后，特定疾病或事故需经过的免赔期间",
+      "synonyms": [
+        "免责期",
+        "观察期",
+        "Waiting Period"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_097",
+      "name": "免责条款",
+      "description": "保险合同中约定保险公司不承担赔付责任的情形条款",
+      "synonyms": [
+        "除外责任",
+        "免赔条款",
+        "Exclusions"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_098",
+      "name": "保额",
+      "description": "保险合同约定的最高赔付金额，即保险保障额度",
+      "synonyms": [
+        "保险金额",
+        "Coverage Amount",
+        "Sum Assured"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_099",
+      "name": "保费",
+      "description": "投保人为获得保险保障需定期支付的保险费用",
+      "synonyms": [
+        "保险费",
+        "Premium",
+        "保险成本"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_100",
+      "name": "现金价值",
+      "description": "具有储蓄性质的保险产品在退保时可获得的金额",
+      "synonyms": [
+        "退保金",
+        "保单价值",
+        "Cash Value"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_101",
+      "name": "说明义务",
+      "description": "保险销售中必须向客户说明的重要事项，包括条款、风险、费用等",
+      "synonyms": [
+        "信息披露义务",
+        "重要事项说明",
+        "风险告知义务"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_102",
+      "name": "适合性确认",
+      "description": "根据金融商品交易法要求的投保人需求匹配度验证流程",
+      "synonyms": [
+        "需求匹配",
+        "适配性验证",
+        "Suitability Assessment"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_103",
+      "name": "明示同意",
+      "description": "电子渠道营销所需的客户明确授权机制，含录音保存与内容确认",
+      "synonyms": [
+        "书面同意",
+        "录音授权",
+        "Explicit Consent"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_104",
+      "name": "保险营销合规",
+      "description": "保险销售过程中必须遵守的法律法规和行业规范",
+      "synonyms": [
+        "合规要求",
+        "监管规定",
+        "Regulatory Compliance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_105",
+      "name": "反洗钱",
+      "description": "金融机构识别和防范洗钱活动的合规要求与流程",
+      "synonyms": [
+        "AML",
+        "洗钱防范",
+        "Anti-Money Laundering"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_106",
+      "name": "挽留话术",
+      "description": "针对用户挂断/拒绝倾向时采用的标准化合规沟通策略",
+      "synonyms": [
+        "继续提案话术",
+        "异议处理话术",
+        "Retention Script"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_107",
+      "name": "需求分析",
+      "description": "通过提问了解客户保障缺口和风险偏好的专业评估过程",
+      "synonyms": [
+        "需求评估",
+        "保障规划",
+        "Needs Analysis"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_108",
+      "name": "方案定制",
+      "description": "根据客户需求和预算量身设计保险组合方案的服务",
+      "synonyms": [
+        "个性化方案",
+        "定制保障",
+        "Tailored Solution"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_109",
+      "name": "终身寿险",
+      "description": "保障期限为被保险人终身的寿险产品，包含身故保障和现金价值累积",
+      "synonyms": [
+        "终身保险",
+        "终身保障计划",
+        "Whole Life"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_110",
+      "name": "定期寿险",
+      "description": "在约定保障期限内提供身故保障，期满无返还的纯保障型产品",
+      "synonyms": [
+        "定期保险",
+        "Term Insurance",
+        "纯保障险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_111",
+      "name": "重大疾病险",
+      "description": "确诊约定重大疾病后一次性给付保险金的保障产品",
+      "synonyms": [
+        "重疾险",
+        "Critical Illness",
+        "疾病保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_112",
+      "name": "医疗保险",
+      "description": "报销因疾病或意外产生的医疗费用的补偿型保险产品",
+      "synonyms": [
+        "医疗险",
+        "健康险",
+        "Medical Insurance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_113",
+      "name": "年金保险",
+      "description": "按约定定期给付保险金，用于养老或长期现金流规划的产品",
+      "synonyms": [
+        "年金险",
+        "养老金保险",
+        "Annuity"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_114",
+      "name": "万能险",
+      "description": "兼具保障和投资功能，保费灵活可调的寿险产品",
+      "synonyms": [
+        "万能寿险",
+        "Universal Life",
+        "灵活型保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_115",
+      "name": "冷静期",
+      "description": "保险法规定的契约解除权行使期间（通常8-15日），客户可无条件退保",
+      "synonyms": [
+        "犹豫期",
+        "冷却期",
+        "无理由退保期"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_116",
+      "name": "等待期",
+      "description": "保险合同生效后，特定疾病或事故需经过的免赔期间",
+      "synonyms": [
+        "免责期",
+        "观察期",
+        "Waiting Period"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_117",
+      "name": "免责条款",
+      "description": "保险合同中约定保险公司不承担赔付责任的情形条款",
+      "synonyms": [
+        "除外责任",
+        "免赔条款",
+        "Exclusions"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_118",
+      "name": "保额",
+      "description": "保险合同约定的最高赔付金额，即保险保障额度",
+      "synonyms": [
+        "保险金额",
+        "Coverage Amount",
+        "Sum Assured"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_119",
+      "name": "保费",
+      "description": "投保人为获得保险保障需定期支付的保险费用",
+      "synonyms": [
+        "保险费",
+        "Premium",
+        "保险成本"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_120",
+      "name": "现金价值",
+      "description": "具有储蓄性质的保险产品在退保时可获得的金额",
+      "synonyms": [
+        "退保金",
+        "保单价值",
+        "Cash Value"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_121",
+      "name": "说明义务",
+      "description": "保险销售中必须向客户说明的重要事项，包括条款、风险、费用等",
+      "synonyms": [
+        "信息披露义务",
+        "重要事项说明",
+        "风险告知义务"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_122",
+      "name": "适合性确认",
+      "description": "根据金融商品交易法要求的投保人需求匹配度验证流程",
+      "synonyms": [
+        "需求匹配",
+        "适配性验证",
+        "Suitability Assessment"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_123",
+      "name": "明示同意",
+      "description": "电子渠道营销所需的客户明确授权机制，含录音保存与内容确认",
+      "synonyms": [
+        "书面同意",
+        "录音授权",
+        "Explicit Consent"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_124",
+      "name": "保险营销合规",
+      "description": "保险销售过程中必须遵守的法律法规和行业规范",
+      "synonyms": [
+        "合规要求",
+        "监管规定",
+        "Regulatory Compliance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_125",
+      "name": "反洗钱",
+      "description": "金融机构识别和防范洗钱活动的合规要求与流程",
+      "synonyms": [
+        "AML",
+        "洗钱防范",
+        "Anti-Money Laundering"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_126",
+      "name": "挽留话术",
+      "description": "针对用户挂断/拒绝倾向时采用的标准化合规沟通策略",
+      "synonyms": [
+        "继续提案话术",
+        "异议处理话术",
+        "Retention Script"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_127",
+      "name": "需求分析",
+      "description": "通过提问了解客户保障缺口和风险偏好的专业评估过程",
+      "synonyms": [
+        "需求评估",
+        "保障规划",
+        "Needs Analysis"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_128",
+      "name": "方案定制",
+      "description": "根据客户需求和预算量身设计保险组合方案的服务",
+      "synonyms": [
+        "个性化方案",
+        "定制保障",
+        "Tailored Solution"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_129",
+      "name": "终身寿险",
+      "description": "保障期限为被保险人终身的寿险产品，包含身故保障和现金价值累积",
+      "synonyms": [
+        "终身保险",
+        "终身保障计划",
+        "Whole Life"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_130",
+      "name": "定期寿险",
+      "description": "在约定保障期限内提供身故保障，期满无返还的纯保障型产品",
+      "synonyms": [
+        "定期保险",
+        "Term Insurance",
+        "纯保障险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_131",
+      "name": "重大疾病险",
+      "description": "确诊约定重大疾病后一次性给付保险金的保障产品",
+      "synonyms": [
+        "重疾险",
+        "Critical Illness",
+        "疾病保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_132",
+      "name": "医疗保险",
+      "description": "报销因疾病或意外产生的医疗费用的补偿型保险产品",
+      "synonyms": [
+        "医疗险",
+        "健康险",
+        "Medical Insurance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_133",
+      "name": "年金保险",
+      "description": "按约定定期给付保险金，用于养老或长期现金流规划的产品",
+      "synonyms": [
+        "年金险",
+        "养老金保险",
+        "Annuity"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_134",
+      "name": "万能险",
+      "description": "兼具保障和投资功能，保费灵活可调的寿险产品",
+      "synonyms": [
+        "万能寿险",
+        "Universal Life",
+        "灵活型保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_135",
+      "name": "冷静期",
+      "description": "保险法规定的契约解除权行使期间（通常8-15日），客户可无条件退保",
+      "synonyms": [
+        "犹豫期",
+        "冷却期",
+        "无理由退保期"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_136",
+      "name": "等待期",
+      "description": "保险合同生效后，特定疾病或事故需经过的免赔期间",
+      "synonyms": [
+        "免责期",
+        "观察期",
+        "Waiting Period"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_137",
+      "name": "免责条款",
+      "description": "保险合同中约定保险公司不承担赔付责任的情形条款",
+      "synonyms": [
+        "除外责任",
+        "免赔条款",
+        "Exclusions"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_138",
+      "name": "保额",
+      "description": "保险合同约定的最高赔付金额，即保险保障额度",
+      "synonyms": [
+        "保险金额",
+        "Coverage Amount",
+        "Sum Assured"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_139",
+      "name": "保费",
+      "description": "投保人为获得保险保障需定期支付的保险费用",
+      "synonyms": [
+        "保险费",
+        "Premium",
+        "保险成本"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_140",
+      "name": "现金价值",
+      "description": "具有储蓄性质的保险产品在退保时可获得的金额",
+      "synonyms": [
+        "退保金",
+        "保单价值",
+        "Cash Value"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_141",
+      "name": "说明义务",
+      "description": "保险销售中必须向客户说明的重要事项，包括条款、风险、费用等",
+      "synonyms": [
+        "信息披露义务",
+        "重要事项说明",
+        "风险告知义务"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_142",
+      "name": "适合性确认",
+      "description": "根据金融商品交易法要求的投保人需求匹配度验证流程",
+      "synonyms": [
+        "需求匹配",
+        "适配性验证",
+        "Suitability Assessment"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_143",
+      "name": "明示同意",
+      "description": "电子渠道营销所需的客户明确授权机制，含录音保存与内容确认",
+      "synonyms": [
+        "书面同意",
+        "录音授权",
+        "Explicit Consent"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_144",
+      "name": "保险营销合规",
+      "description": "保险销售过程中必须遵守的法律法规和行业规范",
+      "synonyms": [
+        "合规要求",
+        "监管规定",
+        "Regulatory Compliance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_145",
+      "name": "反洗钱",
+      "description": "金融机构识别和防范洗钱活动的合规要求与流程",
+      "synonyms": [
+        "AML",
+        "洗钱防范",
+        "Anti-Money Laundering"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_146",
+      "name": "挽留话术",
+      "description": "针对用户挂断/拒绝倾向时采用的标准化合规沟通策略",
+      "synonyms": [
+        "继续提案话术",
+        "异议处理话术",
+        "Retention Script"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_147",
+      "name": "需求分析",
+      "description": "通过提问了解客户保障缺口和风险偏好的专业评估过程",
+      "synonyms": [
+        "需求评估",
+        "保障规划",
+        "Needs Analysis"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_148",
+      "name": "方案定制",
+      "description": "根据客户需求和预算量身设计保险组合方案的服务",
+      "synonyms": [
+        "个性化方案",
+        "定制保障",
+        "Tailored Solution"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_149",
+      "name": "终身寿险",
+      "description": "保障期限为被保险人终身的寿险产品，包含身故保障和现金价值累积",
+      "synonyms": [
+        "终身保险",
+        "终身保障计划",
+        "Whole Life"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_150",
+      "name": "定期寿险",
+      "description": "在约定保障期限内提供身故保障，期满无返还的纯保障型产品",
+      "synonyms": [
+        "定期保险",
+        "Term Insurance",
+        "纯保障险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_151",
+      "name": "重大疾病险",
+      "description": "确诊约定重大疾病后一次性给付保险金的保障产品",
+      "synonyms": [
+        "重疾险",
+        "Critical Illness",
+        "疾病保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_152",
+      "name": "医疗保险",
+      "description": "报销因疾病或意外产生的医疗费用的补偿型保险产品",
+      "synonyms": [
+        "医疗险",
+        "健康险",
+        "Medical Insurance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_153",
+      "name": "年金保险",
+      "description": "按约定定期给付保险金，用于养老或长期现金流规划的产品",
+      "synonyms": [
+        "年金险",
+        "养老金保险",
+        "Annuity"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_154",
+      "name": "万能险",
+      "description": "兼具保障和投资功能，保费灵活可调的寿险产品",
+      "synonyms": [
+        "万能寿险",
+        "Universal Life",
+        "灵活型保险"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_155",
+      "name": "冷静期",
+      "description": "保险法规定的契约解除权行使期间（通常8-15日），客户可无条件退保",
+      "synonyms": [
+        "犹豫期",
+        "冷却期",
+        "无理由退保期"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_156",
+      "name": "等待期",
+      "description": "保险合同生效后，特定疾病或事故需经过的免赔期间",
+      "synonyms": [
+        "免责期",
+        "观察期",
+        "Waiting Period"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_157",
+      "name": "免责条款",
+      "description": "保险合同中约定保险公司不承担赔付责任的情形条款",
+      "synonyms": [
+        "除外责任",
+        "免赔条款",
+        "Exclusions"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_158",
+      "name": "保额",
+      "description": "保险合同约定的最高赔付金额，即保险保障额度",
+      "synonyms": [
+        "保险金额",
+        "Coverage Amount",
+        "Sum Assured"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_159",
+      "name": "保费",
+      "description": "投保人为获得保险保障需定期支付的保险费用",
+      "synonyms": [
+        "保险费",
+        "Premium",
+        "保险成本"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_160",
+      "name": "现金价值",
+      "description": "具有储蓄性质的保险产品在退保时可获得的金额",
+      "synonyms": [
+        "退保金",
+        "保单价值",
+        "Cash Value"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_161",
+      "name": "说明义务",
+      "description": "保险销售中必须向客户说明的重要事项，包括条款、风险、费用等",
+      "synonyms": [
+        "信息披露义务",
+        "重要事项说明",
+        "风险告知义务"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_162",
+      "name": "适合性确认",
+      "description": "根据金融商品交易法要求的投保人需求匹配度验证流程",
+      "synonyms": [
+        "需求匹配",
+        "适配性验证",
+        "Suitability Assessment"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_163",
+      "name": "明示同意",
+      "description": "电子渠道营销所需的客户明确授权机制，含录音保存与内容确认",
+      "synonyms": [
+        "书面同意",
+        "录音授权",
+        "Explicit Consent"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_164",
+      "name": "保险营销合规",
+      "description": "保险销售过程中必须遵守的法律法规和行业规范",
+      "synonyms": [
+        "合规要求",
+        "监管规定",
+        "Regulatory Compliance"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_165",
+      "name": "反洗钱",
+      "description": "金融机构识别和防范洗钱活动的合规要求与流程",
+      "synonyms": [
+        "AML",
+        "洗钱防范",
+        "Anti-Money Laundering"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_166",
+      "name": "挽留话术",
+      "description": "针对用户挂断/拒绝倾向时采用的标准化合规沟通策略",
+      "synonyms": [
+        "继续提案话术",
+        "异议处理话术",
+        "Retention Script"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_167",
+      "name": "需求分析",
+      "description": "通过提问了解客户保障缺口和风险偏好的专业评估过程",
+      "synonyms": [
+        "需求评估",
+        "保障规划",
+        "Needs Analysis"
+      ],
+      "language": "zh-CN"
+    },
+    {
+      "term_id": "kyoei_term_168",
+      "name": "方案定制",
+      "description": "根据客户需求和预算量身设计保险组合方案的服务",
+      "synonyms": [
+        "个性化方案",
+        "定制保障",
+        "Tailored Solution"
+      ],
+      "language": "zh-CN"
+    }
+  ]
+}

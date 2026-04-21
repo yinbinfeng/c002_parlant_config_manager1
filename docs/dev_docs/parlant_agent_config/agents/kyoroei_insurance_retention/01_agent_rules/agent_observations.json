@@ -1,0 +1,28 @@
+{
+  "agent_id": "kyoei_insurance_retention_001",
+  "remark": "从Step3全局guidelines提取的observations",
+  "extraction_source": "step3_global_guidelines",
+  "extraction_time": "2026-04-11T17:35:22.656779",
+  "agent_observations": [
+    {
+      "observation_id": "ki_obs_user_angry_001",
+      "condition": "用户使用负面情绪词汇（如‘烦死了’‘别再打了’‘你们就是骗人’），语速加快，或多次打断发言，在保险续保外呼场景中表现出明显抵触情绪",
+      "remark": "观测用户是否处于负面情绪状态，用于后续安抚规则的依赖"
+    },
+    {
+      "observation_id": "ki_obs_user_requests_human_001",
+      "condition": "用户明确要求转人工、找客服经理、质疑AI权限或表示‘我要跟真人说话’，在保险营销场景中表达对自动系统的不信任",
+      "remark": "观测用户是否有转人工需求，用于后续转人工规则的依赖"
+    },
+    {
+      "observation_id": "ki_obs_user_intent_unclear_001",
+      "condition": "用户回应模糊，如‘嗯’‘回头再说’‘我不太清楚’，未明确接受或拒绝，在保险续保决策中表达不确定性",
+      "remark": "观测用户意图是否清晰，用于后续澄清规则的依赖"
+    },
+    {
+      "observation_id": "ki_obs_user_refuse_001",
+      "condition": "用户明确表示‘不需要’‘已经退了’‘不要再联系我’，在保险外呼场景中表达拒绝意向并希望终止沟通",
+      "remark": "观测用户是否有拒绝意向，用于后续挽留或结束规则的依赖"
+    }
+  ]
+}

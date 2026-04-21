@@ -1,0 +1,127 @@
+{
+  "sop_id": "main_journey__branch_node_001_id_sop_001",
+  "sop_type": "branch",
+  "parent_sop_id": "main_sop_backbone_v2",
+  "parent_state_id": "node_001",
+  "sop_title": "身份核验与服务声明分支SOP",
+  "sop_description": "挂载于主干节点[身份核验与服务声明]的二级分支流程（Step5 Agent动态生成）",
+  "trigger_conditions": [
+    {
+      "trigger": "用户在[身份核验与服务声明]节点提出特定需求或问题，需要分支处理",
+      "trigger_examples": [
+        "用户表达特殊需求",
+        "用户提出问题",
+        "用户需要额外帮助"
+      ]
+    }
+  ],
+  "timeout": 900,
+  "sop_states": [
+    {
+      "state_name": "branch_state_001 身份信息核验",
+      "instruction": "通过客户提供的基本信息（如姓名、保单号）进行身份验证，确保沟通对象为保单持有人本人。",
+      "condition": "身份信息验证通过或用户拒绝提供完整信息",
+      "condition_examples": [
+        "客户提供了正确的姓名和保单号",
+        "客户表示不愿透露保单号"
+      ],
+      "state_id": "branch_state_000",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_001",
+          "condition": "身份信息验证通过或用户拒绝提供完整信息"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_002 合规服务声明",
+      "instruction": "清晰告知本次外呼目的、信息使用范围、通话是否录音以及客户的知情权与选择权，符合日本金融厅（FSA）营销合规要求。",
+      "condition": "已完成合规声明且用户无异议或提出异议",
+      "condition_examples": [
+        "客户沉默听取完成",
+        "客户询问：为什么要录音？"
+      ],
+      "state_id": "branch_state_001",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_002",
+          "condition": "已完成合规声明且用户无异议或提出异议"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_003 用户授权确认",
+      "instruction": "确认客户是否同意继续本次沟通，获取明确的口头同意以避免合规风险。",
+      "condition": "客户明确表示同意或拒绝继续沟通",
+      "condition_examples": [
+        "客户说：可以继续",
+        "客户说：我不想听这个"
+      ],
+      "state_id": "branch_state_002",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_003",
+          "condition": "客户明确表示同意或拒绝继续沟通"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_004 异议响应处理",
+      "instruction": "针对客户在身份核验或服务声明阶段提出的疑问或抗拒（如隐私担忧、不信任），提供标准化解释并尝试化解顾虑。",
+      "condition": "客户疑问已解答并愿意继续，或仍坚持拒绝",
+      "condition_examples": [
+        "客户说：我担心信息泄露",
+        "客户表示理解后继续倾听"
+      ],
+      "state_id": "branch_state_003",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_004",
+          "condition": "客户疑问已解答并愿意继续，或仍坚持拒绝"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_005 分流决策",
+      "instruction": "根据核验与授权结果决定流程走向：成功则进入主干流程；失败则终止或转人工评估。",
+      "condition": "判断是否满足进入主流程条件",
+      "condition_examples": [
+        "身份核验通过且客户同意继续",
+        "身份无法确认或客户拒绝授权"
+      ],
+      "state_id": "branch_state_004",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_005",
+          "condition": "判断是否满足进入主流程条件"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_006 回归主干或终止",
+      "instruction": "若通过核验与授权，则平稳过渡至主流程的产品介绍环节；若未通过，则礼貌结束通话或建议后续人工跟进。",
+      "condition": "",
+      "condition_examples": [
+        "转入产品价值介绍环节",
+        "客户挂断或要求不再联系"
+      ],
+      "state_id": "branch_state_005",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "is_end_state": true,
+      "return_to_parent": true,
+      "transitions": []
+    }
+  ],
+  "fallback_source": null
+}

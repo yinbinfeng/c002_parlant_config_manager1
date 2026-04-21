@@ -5,7 +5,7 @@ step2_objective_alignment_main_sop.py
 
 Step 2（v2）: 目标对齐与主 SOP 主干挖掘
 - 生成业务目标与全局目标文件
-- 产出主 SOP 主干（5-9 节点，无分支）并标记冻结
+- 产出主 SOP 主干（4-6 节点，无分支）并标记冻结
 - 保存辩论历史（可追溯）
 """
 
@@ -14,16 +14,197 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
+from functools import lru_cache
 import hashlib
 import json
 import re
 import asyncio
+import sys
+import os
 
 from json_repair import repair_json
+from openai import OpenAI
 
 from ..utils.file_utils import write_json, write_markdown
 from ..utils.logger import logger
+from ..utils.clarification_answers_parser import load_clarification_answers_with_fallback
 import traceback
+
+_dotenv_loaded_for_translation = False
+
+
+def _project_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
+def _ensure_dotenv_for_llm_translation() -> None:
+    """与 API/CLI 一致：优先从项目根 .env 注入 OPENAI_* / QWEN_MODEL_NAME（方案 A）。"""
+    global _dotenv_loaded_for_translation
+    if _dotenv_loaded_for_translation:
+        return
+    try:
+        from dotenv import load_dotenv
+
+        env_path = _project_root() / ".env"
+        if env_path.exists():
+            load_dotenv(env_path)
+    except Exception:
+        pass
+    _dotenv_loaded_for_translation = True
+
+
+def _default_model_name_from_system_config() -> str:
+    """与 egs/.../system_config.yaml 的 openai.model_name 对齐，避免翻译链路默认成另一套模型名。"""
+    try:
+        import yaml
+
+        p = _project_root() / "egs" / "v0.1.0_minging_agents" / "config" / "system_config.yaml"
+        if not p.exists():
+            return "Qwen/Qwen3.5-27B"
+        with open(p, encoding="utf-8") as f:
+            cfg = yaml.safe_load(f) or {}
+        name = (cfg.get("openai") or {}).get("model_name")
+        return str(name).strip() if name else "Qwen/Qwen3.5-27B"
+    except Exception:
+        return "Qwen/Qwen3.5-27B"
+
+
+def _derive_node_key_info_line(node: Dict[str, Any], *, max_len: int = 120) -> str:
+    """main_sop.md 中「- node_name: …」一行：优先 node_key_info，否则从 instruction 压缩。"""
+    raw = (node.get("node_key_info") or "").strip()
+    if raw:
+        return raw
+    ins = (node.get("instruction") or "").strip()
+    if ins:
+        if len(ins) > max_len:
+            return ins[: max_len - 1].rstrip("，、；;,.") + "…"
+        return ins
+    return (node.get("node_name") or "").strip()
+
+
+def _translate_node_name_by_language(node_name: str, target_language: str, fallback: str = "") -> str:
+    """将 node_name 翻译为目标语言（用于 node_key_info，使用 LLM + prompt）。"""
+    text = (node_name or "").strip()
+    if not text:
+        return (fallback or "").strip()
+
+    lang = (target_language or "zh-CN").strip().lower()
+    if lang.startswith("en"):
+        return text
+    return _translate_node_name_with_llm(text, target_language=target_language, fallback=fallback)
+
+
+def _to_lang_instruction(target_language: str) -> str:
+    lang = (target_language or "zh-CN").strip().lower()
+    if lang.startswith("zh"):
+        return "简体中文"
+    if lang.startswith("ja"):
+        return "日本語"
+    return "English"
+
+
+@lru_cache(maxsize=512)
+def _translate_node_name_with_llm(node_name: str, target_language: str, fallback: str = "") -> str:
+    _ensure_dotenv_for_llm_translation()
+    text = (node_name or "").strip()
+    if not text:
+        return (fallback or "").strip()
+    lang = (target_language or "zh-CN").strip().lower()
+    if lang.startswith("en"):
+        return text
+
+    api_key = (os.getenv("OPENAI_API_KEY") or "").strip()
+    base_url = (os.getenv("OPENAI_BASE_URL") or "").strip() or "https://api.openai.com/v1"
+    model_name = (os.getenv("QWEN_MODEL_NAME") or "").strip() or _default_model_name_from_system_config()
+    if not api_key:
+        logger.warning("OPENAI_API_KEY not set; node_key_info translation falls back")
+        return (fallback or text).strip()
+
+    try:
+        client = OpenAI(api_key=api_key, base_url=base_url)
+        system_prompt = (
+            "你是一个流程节点短语翻译器。"
+            "只负责翻译，不做解释，不扩写。"
+            "必须输出严格 JSON：{\"translated\":\"...\"}。"
+            "不要输出 markdown、代码块或其他字段。"
+        )
+        user_prompt = (
+            f"target_language: {_to_lang_instruction(target_language)}\n"
+            f"node_name: {text}\n"
+            f"fallback: {(fallback or '').strip()}\n"
+            "要求:\n"
+            "1) 保持原意，术语准确。\n"
+            "2) 输出用于 SOP 节点关键信息（node_key_info）的短语。\n"
+            "3) 目标语言为简体中文时，尽量不要混杂英文（专有名词除外）。\n"
+        )
+        resp = client.chat.completions.create(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.0,
+            response_format={"type": "json_object"},
+        )
+        content = (resp.choices[0].message.content or "").strip()
+        data = json.loads(content) if content else {}
+        translated = str(data.get("translated", "")).strip()
+        return translated or (fallback or text).strip()
+    except Exception as e:
+        logger.warning(f"node_name translation via LLM failed: {type(e).__name__}: {e}")
+        return (fallback or text).strip()
+
+
+def _normalize_main_sop_backbone_for_api(main_backbone: Dict[str, Any], primary_language: str = "zh-CN") -> Dict[str, Any]:
+    """标准化 Step1 主SOP JSON，确保可直接作为下游接口参数。"""
+    nodes_in = main_backbone.get("main_sop_nodes", []) if isinstance(main_backbone, dict) else []
+    normalized_nodes: List[Dict[str, Any]] = []
+    for idx, raw in enumerate(nodes_in or [], start=1):
+        if not isinstance(raw, dict):
+            continue
+        node_id = str(raw.get("node_id", "")).strip()
+        node_name = str(raw.get("node_name", "")).strip()
+        if not node_id or not node_name:
+            continue
+        translated_key_info = _translate_node_name_by_language(
+            node_name=node_name,
+            target_language=primary_language,
+            fallback=str(raw.get("node_key_info", "")).strip(),
+        )
+        normalized_nodes.append(
+            {
+                "node_id": node_id,
+                "node_order": str(raw.get("node_order", idx)).strip() or str(idx),
+                "node_name": node_name,
+                "node_key_info": translated_key_info,
+            }
+        )
+    return {
+        "sop_id": str(main_backbone.get("sop_id", "main_sop_backbone_v2")).strip() or "main_sop_backbone_v2",
+        "sop_type": str(main_backbone.get("sop_type", "main")).strip() or "main",
+        "main_sop_nodes": normalized_nodes,
+    }
+
+
+def _step1_output_dir_from_context(context: Dict[str, Any]) -> Path:
+    """定位需求澄清（Step2）输出目录（含 step2_clarification_questions.md / 答案 JSON）。"""
+    srf = context.get("structured_requirements_file")
+    if srf:
+        p = Path(str(srf)).resolve().parent
+        if p.exists():
+            return p
+    cqf = context.get("clarification_questions_file")
+    if cqf:
+        p = Path(str(cqf)).resolve().parent
+        if p.exists():
+            return p
+    base = context.get("output_base_dir") or ""
+    if base:
+        for name in ("step2_requirement_clarification", "step1_requirement_clarification"):
+            cand = Path(str(base)) / name
+            if cand.exists():
+                return cand
+    return Path(".")
 
 
 async def _run_multi_agent_debate(
@@ -100,18 +281,21 @@ def _load_step1_structured_requirements(context: Dict[str, Any]) -> Dict[str, An
         return sr
 
     output_base = Path(context.get("output_base_dir", "./output"))
-    step1_dir = output_base / "step1_requirement_clarification"
-    result_file = step1_dir / "result.json"
-    if result_file.exists():
-        try:
-            data = repair_json(result_file.read_text(encoding="utf-8"), return_objects=True)
-            return data.get("structured_requirements") or {}
-        except Exception:
-            return {}
-
-    md_file = step1_dir / "step1_structured_requirements.md"
-    if md_file.exists():
-        return md_file.read_text(encoding="utf-8")
+    for sub in ("step2_requirement_clarification", "step1_requirement_clarification"):
+        step_dir = output_base / sub
+        result_file = step_dir / "result.json"
+        if result_file.exists():
+            try:
+                data = repair_json(result_file.read_text(encoding="utf-8"), return_objects=True)
+                sr = data.get("structured_requirements") or {}
+                if sr:
+                    return sr
+            except Exception:
+                pass
+        for md_name in ("step2_structured_requirements.md", "step1_structured_requirements.md"):
+            md_file = step_dir / md_name
+            if md_file.exists():
+                return md_file.read_text(encoding="utf-8")
     return {}
 
 
@@ -199,6 +383,7 @@ def _build_main_sop_backbone_fallback(business_desc: str) -> Dict[str, Any]:
         {
             "node_id": "node_000",
             "node_name": "初访待对接",
+            "node_key_info": f"接待并确认{scene_hint}意图与沟通目标",
             "instruction": f"友好接待用户并确认{scene_hint}咨询意图",
             "exit_condition": "用户已明确说出具体咨询主题（如产品类型/服务名称/问题类别），且表达了期望的目标或诉求",
             "exit_condition_examples": [
@@ -210,6 +395,7 @@ def _build_main_sop_backbone_fallback(business_desc: str) -> Dict[str, Any]:
         {
             "node_id": "node_001",
             "node_name": "需求澄清中",
+            "node_key_info": "收集关键信息并界定需求范围与成功标准",
             "instruction": "收集关键信息并完成需求边界确认",
             "exit_condition": "已获取用户的核心需求信息（至少包含：用户身份/场景、具体问题、期望结果），且用户确认信息无误",
             "exit_condition_examples": [
@@ -221,6 +407,7 @@ def _build_main_sop_backbone_fallback(business_desc: str) -> Dict[str, Any]:
         {
             "node_id": "node_002",
             "node_name": "方案匹配中",
+            "node_key_info": "按规则从候选方案中匹配可执行路径",
             "instruction": "基于需求与规则匹配可执行方案",
             "exit_condition": "已向用户清晰说明至少1个可执行方案，且用户表示理解方案内容",
             "exit_condition_examples": [
@@ -232,6 +419,7 @@ def _build_main_sop_backbone_fallback(business_desc: str) -> Dict[str, Any]:
         {
             "node_id": "node_003",
             "node_name": "方案确认中",
+            "node_key_info": "与用户对齐方案细节并确认关键参数",
             "instruction": "与用户确认方案与必要参数",
             "exit_condition": "用户已明确表示接受或拒绝当前方案，若接受则已确认关键参数；若拒绝则已说明原因",
             "exit_condition_examples": [
@@ -243,6 +431,7 @@ def _build_main_sop_backbone_fallback(business_desc: str) -> Dict[str, Any]:
         {
             "node_id": "node_004",
             "node_name": "执行与反馈",
+            "node_key_info": "执行约定动作并向用户反馈结果与下一步",
             "instruction": "执行方案并反馈关键结果",
             "exit_condition": "已向用户反馈执行结果（成功/失败/等待中），且用户对结果无进一步疑问或异议",
             "exit_condition_examples": [
@@ -254,6 +443,7 @@ def _build_main_sop_backbone_fallback(business_desc: str) -> Dict[str, Any]:
         {
             "node_id": "node_005",
             "node_name": "收尾与引导",
+            "node_key_info": "标准结束语并给出可操作的后续引导",
             "instruction": "完成收尾并给出后续引导",
             "exit_condition": "用户明确表示会话结束（如感谢/再见/没问题了），或已给出后续行动指引且用户确认理解",
             "exit_condition_examples": [
@@ -270,7 +460,7 @@ def _build_main_sop_backbone_fallback(business_desc: str) -> Dict[str, Any]:
         "frozen": True,
         "frozen_at": datetime.now().isoformat(),
         "constraints": {
-            "node_count_range": "5-9",
+            "node_count_range": "4-6",
             "allow_branch_in_main": False,
             "single_core_objective_per_node": True,
         },
@@ -283,8 +473,9 @@ def _build_main_sop_backbone_fallback(business_desc: str) -> Dict[str, Any]:
 
 _MAIN_SOP_SCHEMA_HINT = """
 【结构提示（非业务示例，严禁照抄业务内容）】
-- main_sop_nodes 为 5-10 个业务阶段节点
-- 每个节点必须包含：node_id / node_name / instruction / exit_condition / exit_condition_examples
+- main_sop_nodes 为 4-6 个业务阶段节点
+- 每个节点必须包含：node_id / node_name / node_key_info / instruction / exit_condition / exit_condition_examples
+- node_name：英文短标题（用于章节标题）；node_key_info：中文一句，概括该节点关键动作与要点（供人工确认 main_sop.md）
 - exit_condition 必须可判定，exit_condition_examples 提供 2-3 个可观测样例
 
 【主SOP颗粒度原则 - 必须遵守】
@@ -308,6 +499,7 @@ _MAIN_SOP_SCHEMA_HINT = """
 async def _generate_main_sop_via_agent(
     *,
     business_desc: str,
+    business_scenario: str,
     deep_research_results: str,
     debate_transcript: str,
     private_knowledge_snippet: str,
@@ -331,6 +523,9 @@ async def _generate_main_sop_via_agent(
 ## 业务描述
 {business_desc}
 
+## 业务场景（强约束）
+{business_scenario or "无"}
+
 ## Deep Research 结果
 {deep_research_results[:4000] if deep_research_results else "无"}
 
@@ -344,12 +539,13 @@ async def _generate_main_sop_via_agent(
 {_MAIN_SOP_SCHEMA_HINT}
 
 ## 生成要求（必须严格遵守）
-1. 节点数量：5-10个（严格控制，避免节点爆炸）
-2. 每个节点包含：node_id, node_name, instruction, exit_condition, exit_condition_examples
+1. 节点数量：4-6个（严格控制，避免节点爆炸）
+2. 每个节点包含：node_id, node_name, node_key_info, instruction, exit_condition, exit_condition_examples
 3. 节点抽象度：每个节点代表一个"业务阶段"，不是"具体话术"
 4. exit_condition必须可判定，避免"用户满意"等模糊描述
 5. 必须结合业务特点，不要照搬示例
 6. 严禁输出与业务描述无关的行业内容；如业务未提及某行业，不得引入该行业术语
+7. 必须结合“业务场景”生成节点语义；若节点内容无法映射到业务场景，视为无效输出
 
 ## 主SOP颗粒度要求（核心原则）
 1. 【粗颗粒度】主SOP是核心业务流程的骨架，每个节点代表一个独立的业务阶段
@@ -369,7 +565,8 @@ async def _generate_main_sop_via_agent(
   "main_sop_nodes": [
     {{
       "node_id": "node_000",
-      "node_name": "节点名称",
+      "node_name": "English short title",
+      "node_key_info": "中文一句：该节点要达成的关键动作与要点",
       "instruction": "节点指令",
       "exit_condition": "退出条件（可判定）",
       "exit_condition_examples": ["示例1", "示例2"]
@@ -377,7 +574,7 @@ async def _generate_main_sop_via_agent(
   ]
 }}
 
-请只输出JSON，不要输出其他内容，node_name使用英文。
+请只输出JSON，不要输出其他内容；node_name 使用英文；node_key_info 使用中文（约20-80字，概括关键信息）。
 '''
 
     try:
@@ -395,6 +592,7 @@ async def _generate_main_sop_via_agent(
             prompt=prompt,
             context={
                 "business_desc": business_desc,
+                "business_scenario": business_scenario,
                 "output_dir": str(output_dir),
             },
         )
@@ -418,8 +616,8 @@ async def _generate_main_sop_via_agent(
             )
         
         nodes = backbone.get("main_sop_nodes", [])
-        if not (5 <= len(nodes) <= 10):
-            logger.warning(f"Agent生成的节点数量{len(nodes)}不在5-10范围内，使用fallback模板填空模式")
+        if not (4 <= len(nodes) <= 6):
+            logger.warning(f"Agent生成的节点数量{len(nodes)}不在4-6范围内，使用fallback模板填空模式")
             return await _generate_main_sop_via_fallback(
                 business_desc=business_desc,
                 private_knowledge_snippet=private_knowledge_snippet,
@@ -435,7 +633,7 @@ async def _generate_main_sop_via_agent(
         backbone["frozen"] = True
         backbone["frozen_at"] = datetime.now().isoformat()
         backbone["constraints"] = {
-            "node_count_range": "5-9",
+            "node_count_range": "4-6",
             "allow_branch_in_main": False,
             "single_core_objective_per_node": True,
         }
@@ -451,6 +649,7 @@ async def _generate_main_sop_via_agent(
         logger.warning(f"Agent动态生成主SOP失败: {e}，使用fallback模板填空模式")
         return await _generate_main_sop_via_fallback(
             business_desc=business_desc,
+                business_scenario=business_scenario,
             private_knowledge_snippet=private_knowledge_snippet,
             agent=orchestrator.agents.get("CoordinatorAgent") if orchestrator.agents else None,
         )
@@ -458,6 +657,7 @@ async def _generate_main_sop_via_agent(
 
 async def _generate_main_sop_via_fallback(
     business_desc: str,
+    business_scenario: str = "",
     private_knowledge_snippet: str = "",
     agent: Any = None,
 ) -> Dict[str, Any]:
@@ -479,20 +679,25 @@ async def _generate_main_sop_via_fallback(
 ## 业务描述
 {business_desc}
 
+## 业务场景（强约束）
+{business_scenario or "无"}
+
 ## 私域知识（可选）
 {private_knowledge_snippet or "无"}
 
 ## 任务
-请生成5-8个主SOP节点，每个节点只需要提供：
+请生成4-6个主SOP节点，每个节点只需要提供：
 1. node_name: 节点名称（简洁，4-8个字）
-2. instruction: 节点指令（一句话描述该节点要做什么）
-3. exit_condition: 退出条件（可判定的条件，避免模糊描述）
-4. exit_condition_examples: 判定示例（2-3个具体示例）
+2. node_key_info: 中文一句，概括该节点关键动作与要点（约20-80字）
+3. instruction: 节点指令（一句话描述该节点要做什么）
+4. exit_condition: 退出条件（可判定的条件，避免模糊描述）
+5. exit_condition_examples: 判定示例（2-3个具体示例）
 
 ## 输出格式（JSON数组）
 [
   {{
     "node_name": "节点名称",
+    "node_key_info": "中文关键信息一句",
     "instruction": "节点指令",
     "exit_condition": "退出条件",
     "exit_condition_examples": ["示例1", "示例2"]
@@ -500,7 +705,7 @@ async def _generate_main_sop_via_fallback(
 ]
 
 注意：
-- 节点数量控制在5-8个
+- 节点数量控制在4-6个
 - 每个节点代表一个业务阶段，不是具体话术
 - 只输出JSON数组，不要输出其他内容
 '''
@@ -511,7 +716,7 @@ async def _generate_main_sop_via_fallback(
         try:
             response = await agent.call_llm(
                 prompt=fallback_prompt,
-                context={"business_desc": business_desc},
+                context={"business_desc": business_desc, "business_scenario": business_scenario},
             )
             if response:
                 nodes_data = repair_json(response.strip(), return_objects=True)
@@ -522,7 +727,7 @@ async def _generate_main_sop_via_fallback(
         logger.warning("Fallback模式LLM未返回有效数据，使用完全固化模板")
         return _build_main_sop_backbone_fallback(business_desc)
     
-    if not (5 <= len(nodes_data) <= 10):
+    if not (4 <= len(nodes_data) <= 6):
         logger.warning(f"Fallback模式节点数量{len(nodes_data)}不在范围内，使用完全固化模板")
         return _build_main_sop_backbone_fallback(business_desc)
     
@@ -533,6 +738,7 @@ async def _generate_main_sop_via_fallback(
         node = {
             "node_id": f"node_{i:03d}",
             "node_name": node_data.get("node_name", f"节点{i+1}"),
+            "node_key_info": (node_data.get("node_key_info") or "").strip(),
             "instruction": node_data.get("instruction", ""),
             "exit_condition": node_data.get("exit_condition", ""),
             "exit_condition_examples": node_data.get("exit_condition_examples", []),
@@ -541,18 +747,18 @@ async def _generate_main_sop_via_fallback(
             node["exit_condition_examples"] = [f"用户在{node['node_name']}完成目标"]
         nodes.append(node)
     
-    if len(nodes) < 5:
-        logger.warning(f"Fallback模式有效节点不足5个，使用完全固化模板")
+    if len(nodes) < 4:
+        logger.warning(f"Fallback模式有效节点不足4个，使用完全固化模板")
         return _build_main_sop_backbone_fallback(business_desc)
     
     backbone = {
         "sop_id": "main_sop_backbone_v2",
         "sop_type": "main",
-        "sop_title": f"主SOP - {business_desc[:30]}",
+        "sop_title": f"主SOP - {(business_scenario or business_desc)[:30]}",
         "frozen": True,
         "frozen_at": datetime.now().isoformat(),
         "constraints": {
-            "node_count_range": "5-9",
+            "node_count_range": "4-6",
             "allow_branch_in_main": False,
             "single_core_objective_per_node": True,
         },
@@ -576,6 +782,51 @@ def _should_mine_canned_responses(business_desc: str) -> bool:
     # 强监管/营销外呼/隐私场景通常需要预审批话术
     keywords = ["合规", "隐私", "个人信息", "投诉", "退订", "拒绝", "外呼", "营销", "保险", "理赔", "金融", "披露"]
     return any(k in text for k in keywords)
+
+
+def _derive_step2_research_labels(
+    business_desc_for_query: str,
+    business_scenario_for_query: str,
+) -> tuple[str, str]:
+    """推导 Deep Research 的行业/场景标签，场景优先使用 business_scenario。"""
+    industry_keywords = []
+    industry_patterns = [
+        (r"保险|insurance", "保险"),
+        (r"银行|bank", "银行"),
+        (r"医疗|医疗|hospital|health", "医疗"),
+        (r"电商|电商|e-commerce|shopping", "电商"),
+        (r"教育|教育|education|school", "教育"),
+        (r"旅游|旅游|travel|hotel", "旅游"),
+        (r"金融|金融|finance|loan", "金融"),
+        (r"物流|物流|logistics|delivery", "物流"),
+        (r"汽车|car|auto", "汽车"),
+    ]
+    for pattern, keyword in industry_patterns:
+        if re.search(pattern, business_desc_for_query, re.IGNORECASE):
+            industry_keywords.append(keyword)
+
+    scenario_keywords = []
+    scenario_patterns = [
+        (r"外呼|outbound|电话营销", "外呼营销"),
+        (r"客服|customer service|客户服务", "客服"),
+        (r"投诉|complaint", "投诉处理"),
+        (r"挽留|retention|挽回", "挽留"),
+        (r"续保|renewal", "续保"),
+        (r"理赔|claim", "理赔"),
+        (r"预约|appointment|booking", "预约"),
+        (r"咨询|consultation|inquiry", "咨询"),
+        (r"贷款|loan", "贷款"),
+        (r"试驾|test drive", "试驾"),
+    ]
+    # 场景优先：先看 business_scenario，再看 business_desc
+    merged_for_scenario = " ".join([business_scenario_for_query, business_desc_for_query]).strip()
+    for pattern, keyword in scenario_patterns:
+        if re.search(pattern, merged_for_scenario, re.IGNORECASE):
+            scenario_keywords.append(keyword)
+
+    industry_str = " ".join(industry_keywords) if industry_keywords else "通用"
+    scenario_str = " ".join(scenario_keywords) if scenario_keywords else "客服"
+    return industry_str, scenario_str
 
 
 def _build_canned_responses(business_desc: str) -> Dict[str, Any]:
@@ -640,6 +891,30 @@ async def step2_objective_alignment_main_sop_handler(context: Dict[str, Any], or
                 if not isinstance(q, dict):
                     continue
                 q_lines.append(f"- {q.get('id', '')}: {q.get('question', '')}")
+            step1_dir = _step1_output_dir_from_context(context)
+            answers = load_clarification_answers_with_fallback(context=context, step1_dir=step1_dir)
+            if answers:
+                q_lines.extend(
+                    [
+                        "",
+                        "## 澄清回答（用户填写）",
+                        "",
+                    ]
+                )
+                for q in clarification_questions:
+                    if not isinstance(q, dict):
+                        continue
+                    qid = str(q.get("id", "")).strip()
+                    if not qid:
+                        continue
+                    ans = answers.get(qid)
+                    if ans is None:
+                        digits = "".join(ch for ch in qid if ch.isdigit())
+                        if digits:
+                            ans = answers.get(digits)
+                    if ans is None:
+                        continue
+                    q_lines.append(f"- {qid}: {ans}")
             sr_for_debate = "\n".join(q_lines)
         except Exception:
             sr_for_debate = sr
@@ -654,46 +929,18 @@ async def step2_objective_alignment_main_sop_handler(context: Dict[str, Any], or
     try:
         if deep_research_tool:
             business_desc_for_query = " ".join((business_desc or "").split())
-            
-            industry_keywords = []
-            industry_patterns = [
-                (r"保险|insurance", "保险"),
-                (r"银行|bank", "银行"),
-                (r"医疗|医疗|hospital|health", "医疗"),
-                (r"电商|电商|e-commerce|shopping", "电商"),
-                (r"教育|教育|education|school", "教育"),
-                (r"旅游|旅游|travel|hotel", "旅游"),
-                (r"金融|金融|finance|loan", "金融"),
-                (r"物流|物流|logistics|delivery", "物流"),
-            ]
-            for pattern, keyword in industry_patterns:
-                if re.search(pattern, business_desc_for_query, re.IGNORECASE):
-                    industry_keywords.append(keyword)
-            
-            scenario_keywords = []
-            scenario_patterns = [
-                (r"外呼|outbound|电话营销", "外呼营销"),
-                (r"客服|customer service|客户服务", "客服"),
-                (r"投诉|complaint", "投诉处理"),
-                (r"挽留|retention|挽回", "挽留"),
-                (r"续保|renewal", "续保"),
-                (r"理赔|claim", "理赔"),
-                (r"预约|appointment|booking", "预约"),
-                (r"咨询|consultation|inquiry", "咨询"),
-            ]
-            for pattern, keyword in scenario_patterns:
-                if re.search(pattern, business_desc_for_query, re.IGNORECASE):
-                    scenario_keywords.append(keyword)
-            
-            industry_str = " ".join(industry_keywords) if industry_keywords else "通用"
-            scenario_str = " ".join(scenario_keywords) if scenario_keywords else "客服"
+            business_scenario_for_query = " ".join((context.get("business_scenario", "") or "").split())
+            industry_str, scenario_str = _derive_step2_research_labels(
+                business_desc_for_query=business_desc_for_query,
+                business_scenario_for_query=business_scenario_for_query,
+            )
             
             research_brief = (
                 "你是面向客服流程设计的行业研究员。请围绕以下业务描述，"
                 "生成一份用于“主SOP主干设计”的研究资料，重点包含："
                 "1) 合规要求与禁区；2) 用户拒绝/继续倾听等状态识别信号；"
                 "3) 主流程阶段划分原则（仅主干，不含分支）；4) 各阶段可判定退出条件。"
-                f" 行业={industry_str}；场景={scenario_str}；业务描述={business_desc_for_query}"
+                f" 行业={industry_str}；场景={scenario_str}；业务描述={business_desc_for_query}；业务场景={business_scenario_for_query or '无'}"
             )
             if private_knowledge_snippet:
                 research_brief += f" 私域补充={private_knowledge_snippet[:800]}"
@@ -783,6 +1030,7 @@ async def step2_objective_alignment_main_sop_handler(context: Dict[str, Any], or
     # 使用Agent动态生成主SOP（内部已包含fallback策略）
     main_backbone = await _generate_main_sop_via_agent(
         business_desc=business_desc,
+        business_scenario=str(context.get("business_scenario", "") or ""),
         deep_research_results=deep_research_results,
         debate_transcript=debate_transcript,
         private_knowledge_snippet=private_knowledge_snippet,
@@ -837,45 +1085,92 @@ async def step2_objective_alignment_main_sop_handler(context: Dict[str, Any], or
         "transcript_excerpt": debate_transcript[:2000],
     }
 
-    write_markdown(business_objectives_md, str(output_dir / "business_objectives.md"))
-    write_markdown(global_objective_text, str(output_dir / "global_objective.md"))
-    write_json(main_backbone, str(output_dir / "main_sop_backbone.json"))
-    write_json(debate_history, str(output_dir / "debate_history.json"))
+    persist_outputs = bool(context.get("persist_outputs", True))
+    main_backbone_for_api = _normalize_main_sop_backbone_for_api(
+        main_backbone,
+        str(context.get("primary_language", "zh-CN")),
+    )
+    if persist_outputs:
+        write_markdown(business_objectives_md, str(output_dir / "business_objectives.md"))
+        write_markdown(global_objective_text, str(output_dir / "global_objective.md"))
+        write_json(main_backbone_for_api, str(output_dir / "main_sop_backbone.json"))
+        write_json(debate_history, str(output_dir / "debate_history.json"))
+    # 额外产物：主SOP markdown，便于人工确认/编辑
+    main_sop_md_lines = ["# Step1 主SOP（可人工确认）", ""]
+    for idx, node in enumerate(main_backbone.get("main_sop_nodes", []) or [], start=1):
+        main_sop_md_lines.extend(
+            [
+                f"## {idx}. {node.get('node_name', f'node_{idx:03d}')}",
+                f"- node_name: {_derive_node_key_info_line(node)}",
+                f"- node_id: `{node.get('node_id', '')}`",
+                "",
+            ]
+        )
+    if persist_outputs:
+        write_markdown("\n".join(main_sop_md_lines) + "\n", str(output_dir / "main_sop.md"))
+    # Step1 人工确认（新流程）：非交互环境默认 auto
+    sop_confirmation = "auto"
+    if bool(context.get("ui_mode", False)):
+        sop_confirmation = "pending"
+    elif sys.stdin.isatty():
+        try:
+            user_confirmation = await asyncio.to_thread(input, "Step1 主SOP已生成，是否确认并继续？(yes/no): ")
+            normalized = (user_confirmation or "").strip().lower()
+            sop_confirmation = "yes" if normalized in {"y", "yes"} else "no"
+        except Exception:
+            sop_confirmation = "auto"
+    if persist_outputs:
+        write_json(
+            {
+                "generated_at": datetime.now().isoformat(),
+                "sop_confirmation": sop_confirmation,
+                "main_sop_file": str(output_dir / "main_sop.md"),
+            },
+            str(output_dir / "step1_sop_confirmation.json"),
+        )
 
     # Step2 可选：挖掘全局 canned responses（预审批话术候选），供 Step3 输出时一并落盘
     canned_responses: Dict[str, Any] = {}
     if _should_mine_canned_responses(business_desc):
         canned_responses = _build_canned_responses(business_desc)
-        write_json(canned_responses, str(output_dir / "canned_responses.json"))
+        if persist_outputs:
+            write_json(canned_responses, str(output_dir / "canned_responses.json"))
 
     context["business_objectives"] = business_objectives
     context["core_goal"] = business_objectives.get("core_goal", "")
     context["global_objective"] = global_objective_text
-    context["main_sop_backbone"] = main_backbone
+    context["main_sop_backbone"] = main_backbone_for_api
     context["debate_history"] = debate_history
     if canned_responses:
         context["canned_responses"] = canned_responses
 
-    output_files = [
-        "business_objectives.md",
-        "global_objective.md",
-        "main_sop_backbone.json",
-        "debate_history.json",
-        "debate_transcript.md",
-    ]
-    if canned_responses:
-        output_files.append("canned_responses.json")
+    output_files = []
+    if persist_outputs:
+        output_files = [
+            "business_objectives.md",
+            "global_objective.md",
+            "main_sop_backbone.json",
+            "main_sop.md",
+            "step1_sop_confirmation.json",
+            "debate_history.json",
+            "debate_transcript.md",
+        ]
+        if canned_responses:
+            output_files.append("canned_responses.json")
     return {
         "business_objectives": business_objectives,
         "global_objective": global_objective_text,
-        "main_sop_backbone": main_backbone,
+        "main_sop_backbone": main_backbone_for_api,
         "debate_history": debate_history,
         "canned_responses": canned_responses,
+        "source_business_desc": str(context.get("business_desc", "") or ""),
+        "source_business_scenario": str(context.get("business_scenario", "") or ""),
         "output_files": output_files,
         "metadata": {
             "step": 2,
             "frozen": True,
-            "main_node_count": len(main_backbone.get("main_sop_nodes", [])),
+            "main_node_count": len(main_backbone_for_api.get("main_sop_nodes", [])),
+            "sop_confirmation": sop_confirmation,
             "private_knowledge_enabled": bool(context.get("private_knowledge_enabled", False)),
             "private_knowledge_used": bool(private_knowledge_snippet),
             "private_knowledge_items_count": int(context.get("private_knowledge_items_count", 0) or 0),

@@ -1,0 +1,122 @@
+{
+  "sop_id": "main_journey__branch_node_006_id_sop_001",
+  "sop_type": "branch",
+  "parent_sop_id": "main_sop_backbone_v2",
+  "parent_state_id": "node_006",
+  "sop_title": "人工介入与投诉预警处理分支SOP",
+  "sop_description": "挂载于主干节点[人工介入与投诉预警处理]的二级分支流程（Step5 Agent动态生成）",
+  "trigger_conditions": [
+    {
+      "trigger": "用户在[人工介入与投诉预警处理]节点提出特定需求或问题，需要分支处理",
+      "trigger_examples": [
+        "用户表达特殊需求",
+        "用户提出问题",
+        "用户需要额外帮助"
+      ]
+    }
+  ],
+  "timeout": 900,
+  "sop_states": [
+    {
+      "state_name": "branch_state_000",
+      "instruction": "监测用户情绪与投诉倾向，判断是否触发投诉预警条件",
+      "condition": "检测到用户表达不满、重复投诉意图或情绪激动",
+      "condition_examples": [
+        "用户说：我要投诉你们",
+        "用户声音提高并表现出不耐烦"
+      ],
+      "state_id": "branch_state_000",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_001",
+          "condition": "检测到用户表达不满、重复投诉意图或情绪激动"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_001",
+      "instruction": "执行合规安抚话术，尝试就地化解用户情绪",
+      "condition": "用户情绪有所缓和或仍持续升级",
+      "condition_examples": [
+        "用户回应：那你快点说",
+        "用户打断并继续表达愤怒"
+      ],
+      "state_id": "branch_state_001",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_002",
+          "condition": "用户情绪有所缓和或仍持续升级"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_002",
+      "instruction": "评估是否满足人工介入标准，决定是否发起转接",
+      "condition": "符合内部转人工规则（如：连续两次拒绝挽留、明确要求找人）",
+      "condition_examples": [
+        "用户说：别说了，叫你们负责人",
+        "系统标记为高风险客户"
+      ],
+      "state_id": "branch_state_002",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_003",
+          "condition": "符合内部转人工规则（如：连续两次拒绝挽留、明确要求找人）"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_003",
+      "instruction": "执行转人工流程，向用户说明等待时间并传递上下文信息",
+      "condition": "用户同意等待或拒绝继续等待",
+      "condition_examples": [
+        "用户说：我等三分钟",
+        "用户说：不等了，挂了吧"
+      ],
+      "state_id": "branch_state_003",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_004",
+          "condition": "用户同意等待或拒绝继续等待"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_004",
+      "instruction": "记录投诉预警日志与处理结果，完成事件归档",
+      "condition": "完成系统记录或已移交人工",
+      "condition_examples": [
+        "系统生成预警编号",
+        "人工坐席确认接入"
+      ],
+      "state_id": "branch_state_004",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": [
+        {
+          "target_state_id": "branch_state_005",
+          "condition": "完成系统记录或已移交人工"
+        }
+      ]
+    },
+    {
+      "state_name": "branch_state_005",
+      "instruction": "回归主流程或结束对话，根据最终状态执行对应动作",
+      "is_end_state": true,
+      "return_to_parent": true,
+      "state_id": "branch_state_005",
+      "state_type": "chat",
+      "bind_guideline_ids": [],
+      "transitions": []
+    }
+  ],
+  "fallback_source": null
+}

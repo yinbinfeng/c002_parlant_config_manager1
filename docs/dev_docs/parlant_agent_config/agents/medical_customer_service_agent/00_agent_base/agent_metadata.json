@@ -1,10 +1,46 @@
 {
+  "id": "medical-customer-service-runtime",
+  "status": "runtime-ready",
+  "runtime_enabled": true,
+  "runtime_binding_name": "智慧医疗客服 Agent",
   "agent_id": "medical_customer_service_agent_001",
   "agent_name": "智慧医疗客服 Agent",
   "agent_description": "专业的医疗客服代理，为用户提供预约挂号、化验结果查询、预约取消、就诊咨询等全流程服务",
+  "target_market": "中国大陆公立医院与智慧医院线上渠道就诊用户",
+  "primary_use_case": "门诊预约挂号、号源与医生查询、就诊前信息确认与预约提交",
+  "tone": "专业、耐心、合规优先，避免医学诊断与处方建议",
+  "supported_languages": ["zh-CN", "English"],
+  "variables": [
+    {
+      "key": "selected_department",
+      "type": "string",
+      "required": false,
+      "description": "当前选择的科室名称"
+    },
+    {
+      "key": "selected_doctor",
+      "type": "string",
+      "required": false,
+      "description": "用户选定医生与时段摘要"
+    },
+    {
+      "key": "patient_identity_ok",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "就诊人信息是否已通过确认"
+    },
+    {
+      "key": "last_booking_reference",
+      "type": "string",
+      "required": false,
+      "description": "最近一次预约提交返回参考号或状态"
+    }
+  ],
   "default_language": "zh-CN",
   "default_priority": 5,
   "conversation_timeout": 3600,
   "playground_port": 8801,
+  "semantic_profile": "00_agent_base/agent_semantic.json",
   "remark": "医疗业务线专属 Agent，完全独立配置，与其他 Agent 无任何共享"
 }

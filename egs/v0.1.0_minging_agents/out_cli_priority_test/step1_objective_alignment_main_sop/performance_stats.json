@@ -1,0 +1,45 @@
+{
+  "step": 1,
+  "step_statistics": {
+    "duration": 0.46,
+    "status": "completed",
+    "agent_calls": [
+      "CoordinatorAgent"
+    ],
+    "agent_call_count": 1
+  },
+  "agents_invoked_in_step": [
+    "CoordinatorAgent"
+  ],
+  "agent_metrics_for_step_agents": {
+    "CoordinatorAgent": {
+      "total_time": 0.0,
+      "avg_time": 0.0,
+      "min_time": 0.0,
+      "max_time": 0.0,
+      "call_count": 1,
+      "llm_call_count": 0,
+      "tavily_call_count": 0
+    }
+  },
+  "global_totals": {
+    "total_duration": 0.4949228763580322,
+    "total_agent_calls": 1,
+    "total_llm_calls": 0,
+    "total_tavily_calls": 0,
+    "total_agents": 1,
+    "total_steps": 1,
+    "generated_at": "2026-04-14T20:55:02.015976"
+  },
+  "full_agent_statistics": {
+    "CoordinatorAgent": {
+      "total_time": 0.0,
+      "avg_time": 0.0,
+      "min_time": 0.0,
+      "max_time": 0.0,
+      "call_count": 1,
+      "llm_call_count": 0,
+      "tavily_call_count": 0
+    }
+  }
+}

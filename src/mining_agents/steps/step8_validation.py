@@ -25,6 +25,7 @@ from jsonschema import validate as jsonschema_validate
 
 from ..utils.file_utils import write_json, write_markdown
 from ..utils.logger import logger
+from ..utils.guideline_quality import is_vague_condition
 
 
 def _collect_json_files(root: Path) -> List[Path]:
@@ -66,6 +67,23 @@ def _detect_guideline_duplicates(guidelines: List[dict], file_path: Path) -> Lis
                 )
             else:
                 seen_signatures[signature] = marker
+    return issues
+
+
+def _detect_vague_guideline_conditions(
+    guidelines: List[dict],
+    file_path: Path,
+    policy: Dict[str, Any] | None = None,
+) -> List[str]:
+    """检测 guideline 中 condition 是否模糊不可判定。"""
+    issues: List[str] = []
+    for idx, g in enumerate(guidelines):
+        if not isinstance(g, dict):
+            continue
+        condition = str(g.get("condition", "") or "")
+        if is_vague_condition(condition, policy=policy):
+            gid = str(g.get("guideline_id") or g.get("id") or f"index_{idx}")
+            issues.append(f"{file_path}: vague condition in `{gid}` -> `{condition}`")
     return issues
 
 
@@ -161,6 +179,7 @@ def _compute_quality_score(
     state_machine_issues: int,
     conflict_issues: int,
     backbone_issues: int,
+    contract_issues: int,
 ) -> int:
     """简单可解释的质量分（0-100）。
 
@@ -175,11 +194,44 @@ def _compute_quality_score(
     score -= min(20, state_machine_issues * 3)
     score -= min(20, conflict_issues * 3)
     score -= min(20, backbone_issues * 10)
+    score -= min(20, contract_issues * 4)
     if score < 0:
         score = 0
     if score > 100:
         score = 100
     return int(score)
+
+
+def _has_cjk_text(value: Any) -> bool:
+    s = str(value or "")
+    return any("\u4e00" <= ch <= "\u9fff" for ch in s)
+
+
+def _check_edge_journey_count(step6_edge_sops: List[Dict[str, Any]]) -> List[str]:
+    """校验 Step6 边缘场景数量约束：每个父节点 1~3 个。"""
+    issues: List[str] = []
+    if not step6_edge_sops:
+        issues.append("step6_edge_case_sops is empty")
+        return issues
+
+    per_parent: Dict[str, int] = defaultdict(int)
+    for item in step6_edge_sops:
+        if not isinstance(item, dict):
+            continue
+        parent_node_id = str(item.get("parent_node_id") or "").strip()
+        if parent_node_id:
+            per_parent[parent_node_id] += 1
+
+    if not per_parent:
+        issues.append("step6_edge_case_sops has no valid parent_node_id")
+        return issues
+
+    for parent_node_id, cnt in per_parent.items():
+        if cnt < 1 or cnt > 3:
+            issues.append(
+                f"edge journey count out of range for `{parent_node_id}`: {cnt} (expected 1~3)"
+            )
+    return issues
 
 
 async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dict[str, Any]:
@@ -223,6 +275,7 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
 
         # 1) JSON 可解析性（json_repair）
         sys_cfg = (context.get("config") or {}) or getattr(orchestrator, "config", {}).get("system_config", {}) or {}
+        guideline_quality_policy = (sys_cfg.get("guideline_quality", {}) or {})
         auto_fix_cfg = (sys_cfg.get("step8_auto_fix_json", {}) or {})
         enable_auto_fix = bool(auto_fix_cfg.get("enabled", False))
 
@@ -258,6 +311,8 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
         journey_schema_errors: List[str] = []
         state_machine_issues: List[str] = []
         conflict_issues: List[str] = []
+        contract_issues: List[str] = []
+        edge_case_issues: List[str] = []
         agent_dirs = [p for p in (package_dir / "agents").glob("*") if p.is_dir()] if (package_dir / "agents").exists() else []
         metadata_schema = {
             "type": "object",
@@ -280,8 +335,26 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
                 try:
                     data = repair_json(metadata_file.read_text(encoding="utf-8"), return_objects=True)
                     jsonschema_validate(instance=data, schema=metadata_schema)
+                    for required_key in ("target_market", "primary_use_case", "variables"):
+                        if required_key not in data:
+                            contract_issues.append(f"{metadata_file}: missing required key `{required_key}`")
+                    vars_value = data.get("variables", [])
+                    if not isinstance(vars_value, list) or len(vars_value) == 0:
+                        contract_issues.append(f"{metadata_file}: `variables` must be non-empty list")
                 except Exception as e:
                     schema_errors.append(f"{metadata_file}: {type(e).__name__}: {e}")
+
+            semantic_file = ad / "00_agent_base" / "agent_semantic.json"
+            if not semantic_file.exists():
+                contract_issues.append(f"{ad}: missing 00_agent_base/agent_semantic.json")
+            else:
+                try:
+                    semantic_data = repair_json(semantic_file.read_text(encoding="utf-8"), return_objects=True)
+                    retrievers = semantic_data.get("retrievers", [])
+                    if not isinstance(retrievers, list) or len(retrievers) == 0:
+                        contract_issues.append(f"{semantic_file}: `retrievers` must be non-empty list")
+                except Exception as e:
+                    contract_issues.append(f"{semantic_file}: parse_error {type(e).__name__}: {e}")
 
             guidelines_file = ad / "01_agent_rules" / "agent_guidelines.json"
             if guidelines_file.exists():
@@ -291,6 +364,13 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
                     global_guidelines = data.get("agent_guidelines", []) or []
                     conflict_issues.extend(
                         _detect_guideline_duplicates(global_guidelines, guidelines_file)
+                    )
+                    conflict_issues.extend(
+                        _detect_vague_guideline_conditions(
+                            global_guidelines,
+                            guidelines_file,
+                            policy=guideline_quality_policy,
+                        )
                     )
                 except Exception as e:
                     schema_errors.append(f"{guidelines_file}: {type(e).__name__}: {e}")
@@ -337,6 +417,8 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
                             sm_issues = _check_journey_state_machine(sop_data)
                             for issue in sm_issues:
                                 state_machine_issues.append(f"{sop_file}: {issue}")
+                            if "parent_node_id" in sop_data:
+                                contract_issues.append(f"{sop_file}: legacy key `parent_node_id` found, expected `parent_state_id`")
                         except Exception as e:
                             journey_schema_errors.append(f"{sop_file}: {type(e).__name__}: {e}")
                     else:
@@ -352,6 +434,13 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
                             guidelines = gdata.get("sop_scoped_guidelines", []) or []
                             conflict_issues.extend(
                                 _detect_guideline_duplicates(guidelines, sop_guidelines_file)
+                            )
+                            conflict_issues.extend(
+                                _detect_vague_guideline_conditions(
+                                    guidelines,
+                                    sop_guidelines_file,
+                                    policy=guideline_quality_policy,
+                                )
                             )
                             dep_edges: Dict[str, List[str]] = defaultdict(list)
                             ex_edges: Dict[str, List[str]] = defaultdict(list)
@@ -374,6 +463,15 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
                                 conflict_issues.append(f"{sop_guidelines_file}: dependency cycle detected")
                             if _detect_cycle_in_graph(ex_edges):
                                 conflict_issues.append(f"{sop_guidelines_file}: exclusion cycle detected")
+
+                            # Basic language gate for en-US runs.
+                            primary_language = context.get("primary_language", "zh-CN")
+                            if primary_language == "en-US":
+                                for g in guidelines:
+                                    if not isinstance(g, dict):
+                                        continue
+                                    if _has_cjk_text(g.get("condition", "")) or _has_cjk_text(g.get("action", "")):
+                                        contract_issues.append(f"{sop_guidelines_file}: CJK text found in en-US guideline")
                         except Exception as e:
                             journey_schema_errors.append(f"{sop_guidelines_file}: {type(e).__name__}: {e}")
 
@@ -385,11 +483,19 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
                         except Exception as e:
                             journey_schema_errors.append(f"{sop_observations_file}: {type(e).__name__}: {e}")
 
+            # Tool implementation contract: every tool dir should contain tool_impl.py.
+            tools_dir = ad / "03_tools"
+            if tools_dir.exists():
+                for tool_dir in [p for p in tools_dir.glob("*") if p.is_dir()]:
+                    if (tool_dir / "tool_meta.json").exists() and not (tool_dir / "tool_impl.py").exists():
+                        contract_issues.append(f"{tool_dir}: missing tool_impl.py")
+
         # 主干约束校验（来自 Step2）
         main_backbone = context.get("main_sop_backbone", {}) or {}
         if not main_backbone:
             output_base_dir = output_dir.parent
             candidate_files = [
+                output_base_dir / "step2_requirement_clarification" / "result.json",
                 output_base_dir / "step2_objective_alignment_main_sop" / "step2_main_sop_backbone.json",
                 output_base_dir / "step2_objective_alignment_main_sop" / "result.json",
                 output_base_dir / "dimension_analysis" / "main_sop_backbone.json",
@@ -420,6 +526,23 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
         else:
             backbone_issues.append("main_sop_backbone missing in context")
 
+        # Step6 边缘场景数量约束校验（每个 parent_node_id: 1~3）
+        step6_edge_sops: List[Dict[str, Any]] = []
+        if isinstance(context.get("step6_edge_case_sops"), list):
+            step6_edge_sops = context.get("step6_edge_case_sops") or []
+        else:
+            step6_file = output_base / "step6_edge_cases" / "step6_edge_case_sops.json"
+            if step6_file.exists():
+                try:
+                    loaded_edge = repair_json(step6_file.read_text(encoding="utf-8"), return_objects=True)
+                    if isinstance(loaded_edge, list):
+                        step6_edge_sops = loaded_edge
+                except Exception as e:
+                    edge_case_issues.append(
+                        f"{step6_file}: parse_error {type(e).__name__}: {e}"
+                    )
+        edge_case_issues.extend(_check_edge_journey_count(step6_edge_sops))
+
         # 质量分与可选返工门控
         quality_score = _compute_quality_score(
             json_parse_errors=len(json_parse_errors),
@@ -429,6 +552,7 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
             state_machine_issues=len(state_machine_issues),
             conflict_issues=len(conflict_issues),
             backbone_issues=len(backbone_issues),
+            contract_issues=len(contract_issues),
         )
         private_enabled = bool(context.get("private_knowledge_enabled", False))
         private_used = bool(context.get("private_knowledge_used", False))
@@ -440,8 +564,6 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
         threshold = int(gate_cfg.get("rework_trigger_threshold", 80))
         rework_restart_step = int(gate_cfg.get("rework_restart_step", 5))
         max_rework_rounds = int(gate_cfg.get("max_rework_rounds", 1))
-        rework_required = bool(gate_enabled and quality_score < threshold)
-
         passed = (
             (len(json_parse_errors) == 0)
             and (len(missing_paths) == 0)
@@ -450,7 +572,16 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
             and (len(journey_schema_errors) == 0)
             and (len(state_machine_issues) == 0)
             and (len(conflict_issues) == 0)
+            and (len(contract_issues) == 0)
+            and (len(edge_case_issues) == 0)
         )
+
+        # Step9 返工策略：
+        # - 质量门控触发：按阈值决定
+        # - 校验未通过：强制返工（默认回 Step1）
+        rework_required = bool((gate_enabled and quality_score < threshold) or (not passed))
+        if not passed:
+            rework_restart_step = 1
 
         validation_report_lines = [
             "# Step 9 Validation Report",
@@ -474,6 +605,12 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
             "",
             "## Guideline Conflict Issues",
         ] + ([f"- {x}" for x in conflict_issues] if conflict_issues else ["- 无"]) + [
+            "",
+            "## Contract Issues",
+        ] + ([f"- {x}" for x in contract_issues] if contract_issues else ["- 无"]) + [
+            "",
+            "## Edge Journey Count Issues",
+        ] + ([f"- {x}" for x in edge_case_issues] if edge_case_issues else ["- 无"]) + [
             "",
             "## Missing Required Paths",
         ] + ([f"- {x}" for x in missing_paths] if missing_paths else ["- 无"]) + [
@@ -503,17 +640,20 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
                 "journey_schema_errors": len(journey_schema_errors),
                 "state_machine_issues": len(state_machine_issues),
                 "conflict_issues": len(conflict_issues),
+                "contract_issues": len(contract_issues),
+                "edge_case_issues": len(edge_case_issues),
                 "missing_required_paths": len(missing_paths),
                 "main_backbone_issues": len(backbone_issues),
             },
         }
         write_json(compliance_certificate, str(output_dir / "step9_compliance_certificate.json"))
 
-        # 4) 产出正式目录（校验后的最终版本）
+        # 4) 产出正式目录（仅在校验通过时生成最终版本）
         final_dir = output_base / "final_parlant_config"
-        if final_dir.exists():
-            shutil.rmtree(final_dir, ignore_errors=True)
-        shutil.copytree(package_dir, final_dir)
+        if passed:
+            if final_dir.exists():
+                shutil.rmtree(final_dir, ignore_errors=True)
+            shutil.copytree(package_dir, final_dir)
         _append_archive(
             "output_written",
             {
@@ -523,7 +663,7 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
                 "journey_schema_errors": len(journey_schema_errors),
                 "state_machine_issues": len(state_machine_issues),
                 "conflict_issues": len(conflict_issues),
-                "final_dir": str(final_dir),
+                "final_dir": str(final_dir) if passed else "",
             },
         )
         _append_log("Step9 completed")
@@ -533,7 +673,7 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
             "output_files": [
                 "step9_validation_report.md",
                 "step9_compliance_certificate.json",
-                str(final_dir),
+                *( [str(final_dir)] if passed else [] ),
             ],
             "metadata": {
                 "json_files_checked": len(json_files),
@@ -543,6 +683,8 @@ async def step8_validation_handler(context: Dict[str, Any], orchestrator) -> Dic
                 "journey_schema_errors": len(journey_schema_errors),
                 "state_machine_issues": len(state_machine_issues),
                 "conflict_issues": len(conflict_issues),
+                "contract_issues": len(contract_issues),
+                "edge_case_issues": len(edge_case_issues),
                 "missing_required_paths": len(missing_paths),
                 "main_backbone_issues": len(backbone_issues),
                 "quality_score": quality_score,

@@ -1,0 +1,87 @@
+{
+  "agent_id": "kyoroei_insurance_retention_001",
+  "remark": "kyoroei_insurance_retention Agent专属全局模板话术，跨所有SOP生效",
+  "agent_canned_responses": [
+    {
+      "canned_response_id": "ki_cr_greet_001",
+      "content": "",
+      "language": "zh-CN",
+      "bind_guideline_ids": [
+        "ki_greet_001"
+      ],
+      "extraction_note": "从guideline的bind_canned_response_ids提取，需要补充content"
+    },
+    {
+      "canned_response_id": "ki_cr_compliance_intro_001",
+      "content": "",
+      "language": "zh-CN",
+      "bind_guideline_ids": [
+        "ki_compliance_disclosure_001"
+      ],
+      "extraction_note": "从guideline的bind_canned_response_ids提取，需要补充content"
+    },
+    {
+      "canned_response_id": "ki_cr_value_restate_001",
+      "content": "",
+      "language": "zh-CN",
+      "bind_guideline_ids": [
+        "ki_value_restate_001"
+      ],
+      "extraction_note": "从guideline的bind_canned_response_ids提取，需要补充content"
+    },
+    {
+      "canned_response_id": "ki_cr_soothe_001",
+      "content": "",
+      "language": "zh-CN",
+      "bind_guideline_ids": [
+        "ki_soothe_001"
+      ],
+      "extraction_note": "从guideline的bind_canned_response_ids提取，需要补充content"
+    },
+    {
+      "canned_response_id": "ki_cr_transfer_human_001",
+      "content": "",
+      "language": "zh-CN",
+      "bind_guideline_ids": [
+        "ki_transfer_human_001"
+      ],
+      "extraction_note": "从guideline的bind_canned_response_ids提取，需要补充content"
+    },
+    {
+      "canned_response_id": "ki_cr_refusal_confirm_001",
+      "content": "",
+      "language": "zh-CN",
+      "bind_guideline_ids": [
+        "ki_refusal_handle_001"
+      ],
+      "extraction_note": "从guideline的bind_canned_response_ids提取，需要补充content"
+    },
+    {
+      "canned_response_id": "ki_cr_intent_clarify_001",
+      "content": "",
+      "language": "zh-CN",
+      "bind_guideline_ids": [
+        "ki_intent_clarify_001"
+      ],
+      "extraction_note": "从guideline的bind_canned_response_ids提取，需要补充content"
+    },
+    {
+      "canned_response_id": "ki_cr_privacy_notice_001",
+      "content": "",
+      "language": "zh-CN",
+      "bind_guideline_ids": [
+        "ki_privacy_protect_001"
+      ],
+      "extraction_note": "从guideline的bind_canned_response_ids提取，需要补充content"
+    },
+    {
+      "canned_response_id": "ki_cr_conversion_prompt_001",
+      "content": "",
+      "language": "zh-CN",
+      "bind_guideline_ids": [
+        "ki_conversion_prompt_001"
+      ],
+      "extraction_note": "从guideline的bind_canned_response_ids提取，需要补充content"
+    }
+  ]
+}

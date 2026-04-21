@@ -31,6 +31,20 @@ E:\cursorworkspace\c002_parlant_config_manager1
 - 最终输出产物说明文档路径：E:\cursorworkspace\c002_parlant_config_manager1\docs\dev_docs\design_docs\config_manager\parlant_agent_config_generate_design.md
 - 优化日志路径： changelog.md
 
+## CLI 步骤号与「八步法」说明（避免混淆）
+
+工程里 `main.py` 使用 **`--start-step` / `--end-step`（1～9）** 控制**实际执行的流水线步骤号**，与上文「整体工程 8 步法」是**概念对应**，不是同一个数字一一相等。常见对应关系如下（详见 `src/mining_agents/managers/step_manager.py` 中 `step_dir_map`）：
+
+| CLI `--end-step` | 大致对应设计文档中的环节 | 落盘目录（示例） |
+|------------------|--------------------------|------------------|
+| 8 | 跑完「配置组装」之前含拷贝/组装的全部前置步骤 | 含 `step7_config_assembly`（第 8 号流水线步 = 组装 Parlant 包） |
+| 9 | 再执行**质量校验**（设计上可对应「检查 / 返工」） | `step8_validation` |
+
+- 仅跑通**生成配置包**（不跑校验）：`--end-step 8` 即可。  
+- **完整重跑含校验**：使用 **`--end-step 9`**，并建议配合 **`--force-rerun`**。  
+- **具体业务场景**（可选）：`--business-scenario` / `-S`，与 `--business-desc` 配合，使 journey / 术语更贴合子场景（见 `docs/plans/2026-04-11-cli-business-scenario-parameter.md`）。  
+- **终端实时日志**：先设 `$env:PYTHONUNBUFFERED = "1"`，使用 **`python -u`**；或运行 `egs/v0.1.0_minging_agents/scripts/run_with_realtime_log.ps1`（conda `python3.11` + 无缓冲）。
+
 # 编码规范
 
 - 配置文件和代码需要分离
@@ -53,16 +67,6 @@ E:\cursorworkspace\c002_parlant_config_manager1
 
 务必遵循如下设计原则
 
-## 整体工程8步法概要（更详细可参见设计文档v2）
-1. step1：用于基于用户的业务目标，利用deep research工具，生成澄清问题；若跳过澄清，则不生成
-2. step2: 多模型辩论利用deep research工具，给出宏观设计目标，并给出主干journey （5-9个节点）
-3. step3: 基于step2的宏观设计目标，利用deep research工具，按照parlant格式要求生成全局guideline (数量不易过多)
-4. step4(可与3并行): 基于step2的宏观设计目标，利用deep research工具，按照parlant格式要求生成用户画像文件
-5. step5: 基于step2的宏观设计目标，将主干journey的每个节点派生子任务（这些子任务可并行），挖掘二级journey(控制5-10个节点)\局部guideline\术语\工具，可 利用deep research工具生成，并按照parlant格式要求生成对应要求文件格式；注意guideline不要和全局的重复，进行剔除
-6. step6: 基于step5的子SOP的总结描述信息，生成边缘场景journey, 但此journey仅为一个节点的边缘场景，作为guideline补充进对应的局部journey的guideline中。注意，此步骤也可以以二级journey的节点作为子任务并发运行，并按照parlant格式要求生成对应要求文件格式；注意guideline不要和全局的重复
-7. step7: 按照parlant配置文件目录要求，将之前步骤审查的内容拷贝只对应的目录中
-8. step8: 进行之间，按照目录结构和内容进行检查，小错误直接修改，错误较多，即是质量得分低于阈值，可返回之前步骤进行返工。注意：返工流程，为可选
-
 ## agent以及deep research等的一些关键运作机制
 1. real模式，坚决不能返回mock模式下的内容，否则就是造假了，即便出错，哪怕跑异常也不能用假数据
 2. 大模型react模式，当前的REACT流程是（举其中一个agent的例子，使用deep research的agent的例子，其他参考着检查，对于不输出json得agent不需要那些json校验步骤）：
@@ -80,17 +84,96 @@ E:\cursorworkspace\c002_parlant_config_manager1
 5. 提示词中，避免样例或者话术过强的引导模型生成和主题不一致的问题
 6. 注意每个agent之间的衔接，主题不偏离
 
+
+
+## 整体工程8步法概要（更详细可参见设计文档v2）
+1. step1：用于基于用户的业务目标，利用deep research工具+多模型辩论工具，生成主的SOP，以markdown形式存放，主SOP包括4-6个节点，完成后，人工会修改这个SOP，并存在step1的SOP文件中。
+2. step2：基于step1生成的主SOP,利用deep research工具，生成澄清问题；若跳过澄清，则不生成。生成的澄清问题，人工会输入答案，并储在step2的澄清问题对应的答案文件中。
+3. step3: 基于step2的澄清问题以及澄清问题对应的答案，以及第一步step1生成的SOP的内容，利用deep research工具，按照parlant格式要求生成全局guideline (数量不易超过5个)
+4. step4(可与3并行): 基于step1，step2生成的内容，利用deep research工具，按照parlant格式要求生成用户画像文件
+5. step5: 基于step1，step2生成的内容，将主干journey的每个节点派生子任务（这些子任务可并行），挖掘二级journey(控制3-5个节点)\局部guideline\术语\工具，可 利用deep research工具生成，并按照parlant格式要求生成对应要求文件格式；注意guideline不要和全局的重复，进行剔除
+6. step6: 基于step5的子SOP的总结描述信息，生成边缘场景journey, 但此journey仅为一个节点的边缘场景，作为guideline补充进对应的局部journey的guideline中。注意，此步骤也可以以二级journey的节点作为子任务并发运行，并按照parlant格式要求生成对应要求文件格式；注意guideline不要和全局的重复
+7. step7: 按照parlant配置文件目录要求，将之前步骤审查的内容拷贝只对应的目录中
+8. step8: 进行之间，按照目录结构和内容进行检查，小错误直接修改，错误较多，即是质量得分低于阈值，可返回之前步骤进行返工。注意：返工流程，为可选
+9. step9: 运行质量检查，检查结果为true，则生成配置包，并返回step7，否则返回step1进行返工
+
+
+
+
+
 # 注意事项
 
 - 如果你有不确定或者反复出错无法解决的地方，请查看文档或者联网索索
-- 测试启动代码（注意根据你需要调试的stage进行设置）：python "egs/v0.1.0_minging_agents/main.py" --mode real --max-parallel 1 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 8 --business-desc "我是日本共荣保险的外呼营销客服，目标是在用户有挂断或拒绝倾向时进行一次合规挽留，挽留成功后继续介绍保险产品并推进后续转化，同时严格遵守日本保险营销合规要求，避免投诉与误导。"
+- 测试启动代码（按需改 step；建议 **`python -u`** + **`$env:PYTHONUNBUFFERED = "1"`** 以实时看 loguru 日志）：`python -u "egs/v0.1.0_minging_agents/main.py" --mode real --max-parallel 1 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 8 --business-desc "我是日本共荣保险的外呼营销客服，目标是在用户有挂断或拒绝倾向时进行一次合规挽留，挽留成功后继续介绍保险产品并推进后续转化，同时严格遵守日本保险营销合规要求，避免投诉与误导。"`（可选 `--business-scenario "…"`；**含校验**时用 `--end-step 9`）
 - 请使用python3.11环境，请使用conda的python3.11环境下运行
 - 请先切换到conda的python3.11环境，再运行命令。如果无法切换，找到这个环境下的启动文件启动；如果报错缺失agentscope包，直接用pip安装，连续2次失败，则停止当前任务 
 - 每次优化完代码，务必先执行review，再执行回归测试
-- 可以查看changlog.md的历史修改记录，避免把一些历史错误又引入了
+- 可以查看 changelog.md 的历史修改记录，避免把一些历史错误又引入了
 
 # 当前任务
+- 执行如下脚本
+conda activate python3.11
+$env:PYTHONUNBUFFERED = "1"
+Set-Location "e:\cursorworkspace\c002_parlant_config_manager1"
+python -u "egs/v0.1.0_minging_agents/main.py" --mode real --agent-name kyoroei_insurance_retention --supported-languages "zh-CN" --max-parallel 2 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 9 --business-desc "我是日本共荣保险的外呼营销客服，目标是在用户有挂断或拒绝倾向时进行一次合规挽留，挽留成功后继续介绍保险产品并推进后续转化，同时严格遵守日本保险营销合规要求，避免投诉与误导" --business-scenario " 当前处于生命保险新保业务的早期接触阶段。客户可能通过线上渠道（如APP咨询、广告落地页）或线下渠道（如活动邀约、熟人转介绍）进入销售漏斗。此时，客户通常没有明确的购买指令，而是带着模糊的风险焦虑（如“想给孩子存钱”、“担心父母生病”）或单纯的比价心态而来。你的角色是专业保险需求分析师（AI Agent）。核心目标不是直接推销产品，而是通过顾问式销售（Consultative Selling）技巧，像医生问诊一样，从客户的家庭结构、财务状况和人生阶段中，精准挖掘出潜在的“保障缺口”，并引导客户意识到风险的紧迫性，从而激发明确的投保需求。 " --enable-private-data --excel-file "tests/fixtures/private_knowledge.from_image.json"
+- 每次优化完代码，务必先执行 review，再执行回归测试
+- 可以查看 changelog.md 的历史修改记录，避免把一些历史错误又引入了
 
+
+
+
+
+- 执行如下脚本
+conda activate python3.11
+$env:PYTHONUNBUFFERED = "1"
+Set-Location "e:\cursorworkspace\c002_parlant_config_manager1"
+python -u "egs/v0.1.0_minging_agents/main.py" --mode real --agent-name kyoroei_insurance_retention --supported-languages "zh-CN" --max-parallel 2 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 9 --business-desc "我是日本共荣保险的外呼营销客服，目标是在用户有挂断或拒绝倾向时进行一次合规挽留，挽留成功后继续介绍保险产品并推进后续转化，同时严格遵守日本保险营销合规要求，避免投诉与误导" --business-scenario "当前处于保险合同的续保期或犹豫期结束前。客户面临是否继续缴纳保费的决策节点。此时，客户可能因为对现有保障理解不足、对价格敏感或时间紧迫，产生了退保（Churn）或不续保的意图。你的角色是专业的保险继保顾问（AI Agent），核心目标是在严格遵守监管合规的前提下，通过价值重申和需求匹配，完成客户的留存（Retention）与转化（Conversion）。" --enable-private-data --excel-file "tests/fixtures/private_knowledge.from_image.json"
+- 每次优化完代码，务必先执行 review，再执行回归测试
+- 可以查看 changelog.md 的历史修改记录，避免把一些历史错误又引入了
+
+
+
+python -u "egs/v0.1.0_minging_agents/main.py" --mode real --agent-name kyoroei_insurance_retention --supported-languages "zh-CN" --max-parallel 2 --force-rerun  --start-step 1 --end-step 9 --business-desc "我是日本共荣保险的外呼营销客服，目标是在用户有挂断或拒绝倾向时进行一次合规挽留，挽留成功后继续介绍保险产品并推进后续转化，同时严格遵守日本保险营销合规要求，避免投诉与误导" --business-scenario "当前处于保险合同的续保期或犹豫期结束前。客户面临是否继续缴纳保费的决策节点。此时，客户可能因为对现有保障理解不足、对价格敏感或时间紧迫，产生了退保（Churn）或不续保的意图。你的角色是专业的保险继保顾问（AI Agent），核心目标是在严格遵守监管合规的前提下，通过价值重申和需求匹配，完成客户的留存（Retention）与转化（Conversion）。" --enable-private-data --excel-file "tests/fixtures/private_knowledge.from_image.json"
+
+
+
+
+### 其它示例命令（历史记录，岚途 + 业务场景）
+
+```text
+python -u "egs/v0.1.0_minging_agents/main.py" --mode real --agent-name car --max-parallel 2 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 8 --business-desc "我是岚途汽车的外呼营销专员……" --business-scenario "汽车贷款/分期购车外呼：讲解利率、首付比例、审批材料、月供与提前还款规则，并合规披露费用与征信授权"
+```
+
+### task 83
+python "egs/v0.1.0_minging_agents/main.py" --mode real --agent-name  car  --max-parallel 2 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 8 --business-desc "我是岚途汽车的外呼营销专员，致力于通过线上沟通实现销售转化。我擅长在通话中快速捕捉客户核心需求，精准匹配岚途汽车的优势车型，并提供顾问式的解答服务。我的目标不仅是解决客户疑问，更是通过专业的沟通技巧消除购买阻力，最大化提升营销转化率。"   ，我现在要基于这个命令，在增加一个参数，这个参数的内容是描述 具体的业务场景，如针对于汽车贷款场景，请给我一个解决方案。
+
+### task 82
+E:\cursorworkspace\c002_parlant_config_manager1\docs\dev_docs\design_docs\config_manager\parlant_agent_config_generate_design.md
+- 请使用python3.11环境，请使用conda的python3.11环境下运行
+- 每次优化完代码，务必先执行review，再执行回归测试
+- 可以查看changelog.md的历史修改记录，避免把一些历史错误又引入了
+
+
+
+### task 81
+- 测试启动代码（注意根据你需要调试的stage进行设置）：python "egs/v0.1.0_minging_agents/main.py" --mode real --agent-name  car  --max-parallel 2 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 8 --business-desc "我是岚途汽车的外呼营销专员，致力于通过线上沟通实现销售转化。我擅长在通话中快速捕捉客户核心需求，精准匹配岚途汽车的优势车型，并提供顾问式的解答服务。我的目标不仅是解决客户疑问，更是通过专业的沟通技巧消除购买阻力，最大化提升营销转化率。"
+- 请使用python3.11环境，请使用conda的python3.11环境下运行
+- 每次优化完代码，务必先执行review，再执行回归测试
+
+
+python "egs/v0.1.0_minging_agents/main.py" --mode real --agent-name  Healthcare_Medical  --max-parallel 2 --skip-clarification --start-step 1 --end-step 8 --business-desc "Healthcare and medical services provide diagnosis, treatment, and preventive care to patients across hospitals, clinics, pharmacies, and telemedicine platforms. This sector addresses growing demands from aging populations, chronic disease management, mental health awareness, and personalized medicine. Digital health innovations like electronic health records, AI diagnostics, wearable devices, and remote patient monitoring are transforming how care is delivered while navigating regulatory compliance and data privacy concerns."
+
+
+
+"我是岚途汽车的外呼营销专员，致力于通过线上沟通实现销售转化。我擅长在通话中快速捕捉客户核心需求，精准匹配岚途汽车的优势车型，并提供顾问式的解答服务。我的目标不仅是解决客户疑问，更是通过专业的沟通技巧消除购买阻力，最大化提升营销转化率。"
+
+
+### task 80
+- 请按E:\cursorworkspace\c002_parlant_config_manager1\docs\plans\2026-04-08-private-knowledge-optional-injection-plan.md  要求优化代码
+- 测试启动代码（注意根据你需要调试的stage进行设置）：python "egs/v0.1.0_minging_agents/main.py" --mode real --max-parallel 1 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 8 --business-desc "我是日本共荣保险的外呼营销客服，目标是在用户有挂断或拒绝倾向时进行一次合规挽留，挽留成功后继续介绍保险产品并推进后续转化，同时严格遵守日本保险营销合规要求，避免投诉与误导。"
+- 请使用python3.11环境，请使用conda的python3.11环境下运行
+- 每次优化完代码，务必先执行review，再执行回归测试
+- 可以查看changelog.md的历史修改记录，避免把一些历史错误又引入了
 
 
 ### task 79
@@ -98,7 +181,7 @@ E:\cursorworkspace\c002_parlant_config_manager1
 - 测试启动代码（注意根据你需要调试的stage进行设置）：python "egs/v0.1.0_minging_agents/main.py" --mode real --max-parallel 1 --skip-clarification --force-rerun --debug True --start-step 1 --end-step 8 --business-desc "我是日本共荣保险的外呼营销客服，目标是在用户有挂断或拒绝倾向时进行一次合规挽留，挽留成功后继续介绍保险产品并推进后续转化，同时严格遵守日本保险营销合规要求，避免投诉与误导。"
 - 请使用python3.11环境，请使用conda的python3.11环境下运行
 - 每次优化完代码，务必先执行review，再执行回归测试
-- 可以查看changlog.md的历史修改记录，避免把一些历史错误又引入了
+- 可以查看changelog.md的历史修改记录，避免把一些历史错误又引入了
 
 
 
@@ -107,7 +190,7 @@ E:\cursorworkspace\c002_parlant_config_manager1
 - 请使用python3.11环境，请使用conda的python3.11环境下运行
 - 请先切换到conda的python3.11环境，再运行命令。如果无法切换，找到这个环境下的启动文件启动；如果报错缺失agentscope包，直接用pip安装，连续2次失败，则停止当前任务 
 - 每次优化完代码，务必先执行review，再执行回归测试
-- 可以查看changlog.md的历史修改记录，避免把一些历史错误又引入了
+- 可以查看changelog.md的历史修改记录，避免把一些历史错误又引入了
 
 
 

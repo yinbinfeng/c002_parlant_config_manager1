@@ -1,0 +1,39 @@
+{
+  "sop_id": "edge_node_002_price_sensitivity_003",
+  "sop_type": "edge",
+  "parent_sop_id": "main_sop_backbone_v2",
+  "sop_title": "流失倾向识别-用户对保费价格敏感，可能因成本问题拒绝续保",
+  "sop_description": "单节点边缘场景 Journey：用户对保费价格敏感，可能因成本问题拒绝续保（用于生成局部 guideline 补丁）",
+  "is_edge_case": true,
+  "priority": 1,
+  "trigger_conditions": [
+    {
+      "trigger": "在[流失倾向识别]节点检测到用户对保费价格敏感，可能因成本问题拒绝续保",
+      "trigger_examples": [
+        "用户说：这个保费太贵了",
+        "用户说：有没有更便宜的方案",
+        "用户对比其他保险公司报价"
+      ]
+    }
+  ],
+  "sop_states": [
+    {
+      "state_id": "edge_node_002_price_sensitivity_003_state_000",
+      "state_name": "边缘场景处理",
+      "state_type": "chat",
+      "instruction": "1.识别边缘场景类型（用户对保费价格敏感，可能因成本问题拒绝续保）；2.使用同理心话术安抚用户情绪；3.给出1-2个合规的下一步选项；4.确认用户选择后回归主流程",
+      "exit_condition": "用户已确认下一步选择，或用户情绪已平复并表示可以继续",
+      "exit_condition_examples": [
+        "用户说：好的，我选第一个",
+        "用户说：没问题了，继续吧",
+        "用户确认理解并同意继续"
+      ],
+      "is_end_state": true,
+      "return_to_parent": true,
+      "transitions": []
+    }
+  ],
+  "fallback_source": null,
+  "fallback_warning": null,
+  "parent_state_id": "node_002"
+}

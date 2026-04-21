@@ -29,7 +29,8 @@ class AgentConfigBuilder:
     def __init__(self, agent_name: str):
         self.agent_name = agent_name
         self.base_dir = Path(__file__).parent
-        self.agent_dir = self.base_dir / "agents" / agent_name
+        self.agents_root = self.base_dir.parent / "agents"
+        self.agent_dir = self.agents_root / agent_name
         
         if not self.agent_dir.exists():
             raise ValueError(f"Agent 目录不存在：{self.agent_dir}")
@@ -37,6 +38,7 @@ class AgentConfigBuilder:
         # 配置文件路径
         self.config_paths = {
             'metadata': self.agent_dir / "00_agent_base" / "agent_metadata.json",
+            'semantic': self.agent_dir / "00_agent_base" / "agent_semantic.json",
             'observability': self.agent_dir / "00_agent_base" / "agent_observability.json",
             'glossary_dir': self.agent_dir / "00_agent_base" / "glossary",
             'observations': self.agent_dir / "01_agent_rules" / "agent_observations.json",
@@ -126,6 +128,7 @@ class AgentConfigBuilder:
         config = {
             'agent_name': self.agent_name,
             'metadata': self.load_json(self.config_paths['metadata']),
+            'semantic': self.load_json(self.config_paths['semantic']),
             'observability': self.load_json(self.config_paths['observability']),
             'glossaries': self.load_all_glossary(),
             'observations': self.load_json(self.config_paths['observations']),
@@ -134,15 +137,21 @@ class AgentConfigBuilder:
             'journeys': self.load_all_journeys(),
             'tools': self.load_all_tools()
         }
+        config['runtime_variables'] = config['metadata'].get('variables', [])
         
         # 统计信息
         print(f"✅ 基础配置加载完成")
+        if config.get('semantic'):
+            print(f"   - 语义摘要（agent_semantic）：已加载 id={config['semantic'].get('id', 'N/A')}")
+        else:
+            print(f"   - 语义摘要（agent_semantic）：未提供")
         print(f"   - 术语表：{len(config['glossaries'])} 个")
         print(f"   - 全局观测：{len(config['observations'].get('agent_observations', []))} 个")
         print(f"   - 全局话术：{len(config['canned_responses'].get('agent_canned_responses', []))} 个")
         print(f"   - 全局规则：{len(config['guidelines'].get('agent_guidelines', []))} 个")
         print(f"   - SOP 旅程：{len(config['journeys'])} 个")
         print(f"   - 工具：{len(config['tools'])} 个")
+        print(f"   - 运行时变量：{len(config['runtime_variables'])} 个")
         
         return config
     
@@ -162,6 +171,24 @@ class AgentConfigBuilder:
                 errors.append(f"SOP 缺少 sop_id")
             if not journey.get('sop_states'):
                 errors.append(f"SOP {journey.get('sop_id')} 缺少状态机配置")
+
+        # 检查运行时变量配置
+        runtime_variables = config.get('runtime_variables')
+        if runtime_variables is None:
+            errors.append("metadata 缺少 variables 字段（运行时变量）")
+        elif not isinstance(runtime_variables, list):
+            errors.append("metadata.variables 必须是数组")
+        elif len(runtime_variables) == 0:
+            errors.append("metadata.variables 不能为空（至少定义 1 个运行时变量）")
+        else:
+            for idx, variable in enumerate(runtime_variables):
+                if not isinstance(variable, dict):
+                    errors.append(f"metadata.variables[{idx}] 必须是对象")
+                    continue
+                if not variable.get('key'):
+                    errors.append(f"metadata.variables[{idx}] 缺少 key")
+                if not variable.get('type'):
+                    errors.append(f"metadata.variables[{idx}] 缺少 type")
         
         # 检查工具配置
         for tool in config.get('tools', []):
@@ -192,7 +219,8 @@ def build_single_agent(agent_name: str):
         
         # 输出配置摘要
         print(f"\n📦 Agent 配置构建完成!")
-        print(f"   Agent ID: {config['metadata'].get('agent_id', 'N/A')}")
+        mid = config['metadata'].get('id') or config['metadata'].get('agent_id', 'N/A')
+        print(f"   Agent ID: {mid}")
         print(f"   Agent 名称：{config['metadata'].get('agent_name', 'N/A')}")
         print(f"   端口号：{config['metadata'].get('playground_port', 'N/A')}")
         
@@ -210,7 +238,7 @@ def build_single_agent(agent_name: str):
 def build_all_agents():
     """构建所有 Agent"""
     base_dir = Path(__file__).parent
-    agents_dir = base_dir / "agents"
+    agents_dir = base_dir.parent / "agents"
     
     if not agents_dir.exists():
         print("❌ Agents 目录不存在")

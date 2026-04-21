@@ -23,9 +23,9 @@ def test_normalize_agent_package_slug_empty_raises():
         _normalize_agent_package_slug("   ")
 
 
-def test_normalize_agent_package_slug_chinese_only_raises():
-    with pytest.raises(ValueError):
-        _normalize_agent_package_slug("中文")
+def test_normalize_agent_package_slug_chinese_uses_pinyin():
+    assert _normalize_agent_package_slug("中文") == "zhong_wen"
+    assert _normalize_agent_package_slug("岚途汽车") == "lan_tu_qi_che"
 
 
 def test_resolve_explicit_overrides_derive():

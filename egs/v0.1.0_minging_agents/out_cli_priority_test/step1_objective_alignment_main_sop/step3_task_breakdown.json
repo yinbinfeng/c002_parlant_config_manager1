@@ -1,0 +1,213 @@
+{
+  "task_breakdown": {
+    "summary": {
+      "title": "输出目录优先级验证 - 任务分解方案",
+      "vision": "构建一个平衡技术可行性、用户体验和业务需求的智能客服系统",
+      "mvp_focus": "优先实现核心对话流程，确保基本功能稳定可靠"
+    },
+    "components": [
+      {
+        "id": "COMP1",
+        "name": "Journey (用户旅程)",
+        "priority": "high",
+        "description": "定义用户与 Agent 交互的完整流程和状态转换",
+        "sub_components": [
+          {
+            "name": "意图识别流程",
+            "description": "识别用户意图并路由到对应的处理流程",
+            "states": [
+              "初始问候",
+              "意图确认",
+              "问题处理",
+              "解决确认",
+              "结束"
+            ]
+          },
+          {
+            "name": "多轮对话管理",
+            "description": "管理多轮对话的上下文和状态保持",
+            "features": [
+              "上下文记忆",
+              "指代消解",
+              "话题切换"
+            ]
+          },
+          {
+            "name": "异常处理流程",
+            "description": "处理无法识别、模糊或错误的用户输入",
+            "strategies": [
+              "重试引导",
+              "澄清询问",
+              "转人工服务"
+            ]
+          }
+        ],
+        "considerations_from_step2": [
+          "领域专家建议：遵循行业标准的状态机设计",
+          "客户倡导者建议：简化流程，减少用户等待时间"
+        ]
+      },
+      {
+        "id": "COMP2",
+        "name": "Guideline (指导原则)",
+        "priority": "high",
+        "description": "定义 Agent 的行为准则、话术风格和服务标准",
+        "sub_components": [
+          {
+            "name": "话术风格规范",
+            "description": "定义 Agent 的语言风格、语气和表达方式",
+            "guidelines": [
+              "友好专业",
+              "简洁清晰",
+              "避免 jargon"
+            ]
+          },
+          {
+            "name": "服务质量标准",
+            "description": "定义响应时间、解决率等服务质量指标",
+            "metrics": [
+              "首次响应<2 秒",
+              "解决率>80%",
+              "满意度>4.5/5"
+            ]
+          },
+          {
+            "name": "合规与安全要求",
+            "description": "定义数据保护、隐私政策和合规要求",
+            "requirements": [
+              "不存储敏感信息",
+              "明确告知 AI 身份",
+              "支持数据删除"
+            ]
+          }
+        ],
+        "considerations_from_step2": [
+          "领域专家建议：遵循行业服务标准",
+          "客户倡导者建议：建立信任机制，提供转人工选项"
+        ]
+      },
+      {
+        "id": "COMP3",
+        "name": "Tool (工具集成)",
+        "priority": "medium",
+        "description": "定义 Agent 需要调用的外部工具和 API",
+        "sub_components": [
+          {
+            "name": "知识库查询工具",
+            "description": "查询产品文档、FAQ 和解决方案库",
+            "integration_points": [
+              "REST API",
+              "Elasticsearch"
+            ]
+          },
+          {
+            "name": "订单查询工具",
+            "description": "查询订单状态、物流信息和退换货进度",
+            "integration_points": [
+              "ERP 系统 API",
+              "物流跟踪 API"
+            ]
+          },
+          {
+            "name": "CRM 集成工具",
+            "description": "同步用户信息、历史记录和服务工单",
+            "integration_points": [
+              "CRM API",
+              "用户画像服务"
+            ]
+          }
+        ],
+        "considerations_from_step2": [
+          "领域专家建议：使用 API Gateway 统一管理",
+          "客户倡导者建议：确保数据安全和隐私保护"
+        ]
+      },
+      {
+        "id": "COMP4",
+        "name": "Glossary (术语表)",
+        "priority": "medium",
+        "description": "定义业务领域的专业术语、缩写和同义词",
+        "terms": [
+          {
+            "term": "SKU",
+            "definition": "库存量单位 (Stock Keeping Unit)",
+            "usage_example": "这个商品的 SKU 是多少？"
+          },
+          {
+            "term": "退换货",
+            "definition": "退货和换货服务的统称",
+            "usage_example": "我想申请退换货"
+          },
+          {
+            "term": "工单",
+            "definition": "客户服务请求的记录和跟踪单元",
+            "usage_example": "您的问题已创建工单，编号为 XXX"
+          }
+        ],
+        "considerations_from_step2": [
+          "需求分析师建议：确保术语准确反映业务含义",
+          "客户倡导者建议：避免使用用户不理解的内部术语"
+        ]
+      }
+    ],
+    "implementation_phases": [
+      {
+        "phase": "Phase 1 - MVP",
+        "duration": "2-3 周",
+        "focus": "核心对话流程和基础功能",
+        "deliverables": [
+          "基础 Journey 设计（3-5 个核心场景）",
+          "基础 Guideline（话术规范和服务标准）",
+          "1-2 个核心 Tool 集成",
+          "基础 Glossary（20-30 个核心术语）"
+        ]
+      },
+      {
+        "phase": "Phase 2 - 增强",
+        "duration": "3-4 周",
+        "focus": "扩展功能和优化体验",
+        "deliverables": [
+          "扩展 Journey（覆盖 80% 常见场景）",
+          "完善 Guideline（增加异常处理和升级流程）",
+          "更多 Tool 集成（3-5 个）",
+          "完善 Glossary（50+ 术语）"
+        ]
+      },
+      {
+        "phase": "Phase 3 - 优化",
+        "duration": "持续",
+        "focus": "性能优化和智能化提升",
+        "deliverables": [
+          "基于数据的 Journey 优化",
+          "A/B 测试 Guideline 效果",
+          "Tool 性能优化和错误率降低",
+          "Glossary 自动更新机制"
+        ]
+      }
+    ],
+    "risk_mitigation": [
+      {
+        "risk": "技术复杂性导致开发延期",
+        "mitigation": "采用 MVP 策略，优先实现核心功能，使用成熟框架",
+        "owner": "技术负责人"
+      },
+      {
+        "risk": "用户体验不佳导致采纳率低",
+        "mitigation": "早期用户测试，快速迭代优化，保持简单直观",
+        "owner": "产品经理"
+      },
+      {
+        "risk": "数据安全和隐私泄露风险",
+        "mitigation": "严格的数据治理策略，加密存储和传输，定期安全审计",
+        "owner": "安全负责人"
+      }
+    ]
+  },
+  "business_desc": "输出目录优先级验证",
+  "business_scenario": "",
+  "input_summary": {
+    "step1_question_count": 0,
+    "step2_expert_opinion_count": 0,
+    "step2_user_concern_count": 0
+  }
+}

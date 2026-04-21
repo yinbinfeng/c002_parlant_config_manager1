@@ -10,11 +10,136 @@ import asyncio
 from typing import Any, Dict, List
 from pathlib import Path
 import os
+import json
 from dotenv import load_dotenv
 from .utils.logger import logger, configure_logging
 from .engine import build_core_engine
 from .utils.performance_tracker import get_performance_tracker
 from .utils.private_knowledge_loader import load_private_knowledge
+from .utils.language_utils import parse_supported_languages, get_primary_language
+from .utils.clarification_answers_parser import clarification_payload_to_flat_map
+from .utils.parlant_resume_seed import (
+    build_main_sop_backbone_from_markdown,
+    parse_questions_json,
+    seed_step1_step2_for_step3_resume,
+)
+
+
+def step_range_includes_step2(start_step: int, end_step: int) -> bool:
+    """本执行区间是否包含 Step2（用于决定结束时是否提示「需求澄清完成」）。"""
+    return start_step <= 2 <= end_step
+
+
+def load_resume_manual_inputs(output_root: Path, start_step: int, context: dict) -> None:
+    """当 start_step >= 3 时，从磁盘加载 Step1/Step2 人工文件并写入 context；否则不执行。"""
+    if int(start_step) < 3:
+        return
+    step1_dir = output_root / "step1_objective_alignment_main_sop"
+    step2_dir = output_root / "step2_requirement_clarification"
+    step1_result_json = step1_dir / "result.json"
+
+    main_sop_md = step1_dir / "main_sop.md"
+    main_sop_json = step1_dir / "main_sop_backbone.json"
+    answers_json_primary = step2_dir / "step2_clarification_answers.json"
+    answers_json_legacy = step2_dir / "step1_clarification_answers.json"
+    legacy_step2_dir = output_root / "step1_requirement_clarification"
+    answers_candidates = [
+        answers_json_primary,
+        answers_json_legacy,
+        legacy_step2_dir / "step2_clarification_answers.json",
+        legacy_step2_dir / "step1_clarification_answers.json",
+    ]
+    answers_json = next((p for p in answers_candidates if p.exists()), answers_json_primary)
+
+    # 优先使用人工确认/修改后的 main_sop.md；仅在缺失时回退到 main_sop_backbone.json
+    main_sop_data: Dict[str, Any] | None = None
+    if main_sop_md.exists():
+        try:
+            md_text = main_sop_md.read_text(encoding="utf-8")
+            main_sop_data = build_main_sop_backbone_from_markdown(md_text, sop_id="main_sop_backbone_from_md")
+            context["main_sop_markdown"] = md_text
+            context["main_sop_file"] = str(main_sop_md)
+        except Exception as e:
+            raise ValueError(f"续跑前校验失败：Step1 main_sop.md 无法解析: {e}") from e
+    elif main_sop_json.exists():
+        try:
+            main_sop_data = json.loads(main_sop_json.read_text(encoding="utf-8"))
+        except Exception as e:
+            raise ValueError(f"续跑前校验失败：Step1 主SOP JSON 无法解析: {e}") from e
+    else:
+        raise FileNotFoundError(
+            f"续跑前校验失败：缺少 Step1 主SOP文件（{main_sop_md} / {main_sop_json}）。请先执行 Step1 或手工放置文件。"
+        )
+
+    nodes = (main_sop_data or {}).get("main_sop_nodes", []) if isinstance(main_sop_data, dict) else []
+    if not isinstance(nodes, list) or len(nodes) < 1:
+        raise ValueError(
+            f"续跑前校验失败：Step1 主SOP 至少需 1 个节点，当前为 {len(nodes) if isinstance(nodes, list) else 'invalid'}"
+        )
+    if len(nodes) < 4 or len(nodes) > 6:
+        logger.warning(
+            f"续跑：Step1 主SOP 节点数为 {len(nodes)}，建议 4-6 个以保证主干与后续步骤质量"
+        )
+    context["main_sop_backbone"] = main_sop_data
+    src = main_sop_md if main_sop_md.exists() else main_sop_json
+    logger.info(f"已加载人工修改后的 Step1 主SOP：{src}（nodes={len(nodes)}）")
+
+    # 续跑时优先继承 Step1 原始输入参数（business_desc / business_scenario），避免被占位描述污染
+    def _is_generic_desc(v: str) -> bool:
+        s = (v or "").strip()
+        if not s:
+            return True
+        generic_markers = [
+            "基于第一步SOP和第二步澄清答案执行后续步骤",
+            "围绕业务场景构建可落地的 parlant 配置",
+            "通用业务流程",
+        ]
+        s_low = s.lower()
+        return any(m.lower() in s_low for m in generic_markers)
+
+    if step1_result_json.exists():
+        try:
+            step1_result = json.loads(step1_result_json.read_text(encoding="utf-8"))
+            if isinstance(step1_result, dict):
+                source_desc = str(step1_result.get("source_business_desc", "") or "").strip()
+                source_scenario = str(step1_result.get("source_business_scenario", "") or "").strip()
+                current_desc = str(context.get("business_desc", "") or "").strip()
+                current_scenario = str(context.get("business_scenario", "") or "").strip()
+
+                if source_desc and _is_generic_desc(current_desc):
+                    context["business_desc"] = source_desc
+                    logger.info("续跑注入：已从 Step1 result.json 恢复原始 business_desc")
+                if source_scenario and not current_scenario:
+                    context["business_scenario"] = source_scenario
+                    logger.info("续跑注入：已从 Step1 result.json 恢复原始 business_scenario")
+        except Exception as e:
+            logger.warning(f"续跑注入 Step1 原始输入失败（忽略并继续）：{e}")
+
+    if answers_json.exists():
+        try:
+            answers_data = json.loads(answers_json.read_text(encoding="utf-8"))
+            if not isinstance(answers_data, dict):
+                raise ValueError("澄清答案文件必须是 JSON object")
+            flat_answers = clarification_payload_to_flat_map(answers_data)
+            context["clarification_answers"] = flat_answers
+            context["use_clarification"] = len(flat_answers) > 0
+            logger.info(
+                f"已加载人工修改后的 Step2 澄清答案：{answers_json}（有效回答条数={len(flat_answers)}）"
+            )
+            if len(flat_answers) == 0:
+                logger.warning(
+                    "续跑时 Step2 澄清答案无有效内容（占位未替换或为空）。若需要澄清结果参与后续步骤，请编辑 "
+                    f"{answers_json_primary} 中各题的 answer 字段后重新从 Step3 起执行。"
+                )
+        except Exception as e:
+            raise ValueError(f"续跑前校验失败：Step2 澄清答案 JSON 无法解析: {e}") from e
+    else:
+        context["clarification_answers"] = {}
+        context["use_clarification"] = False
+        logger.warning(
+            f"未找到 Step2 澄清答案文件（已查找 {step2_dir} 下 step2/step1 命名及旧目录 {legacy_step2_dir}），"
+            "将按跳过澄清模式继续执行。"
+        )
 
 
 def parse_args():
@@ -30,6 +155,9 @@ def parse_args():
   # 从特定步骤开始（断点续跑）
   python -m mining_agents.main --start-step 3 --business-desc "..."
   
+  # 从 Step3 起且注入澄清问答（JSON 数组，与 API question-confirm 对齐）
+  python -m mining_agents.main --start-step 3 -b "..." --step1-main-sop-file "A@B@C@D@" --questions '[{"question":"Q1","answer":"A1"}]'
+  
   # 强制重跑所有步骤
   python -m mining_agents.main --force-rerun --business-desc "..."
         """
@@ -40,6 +168,38 @@ def parse_args():
         type=str,
         # required=True,
         help="业务描述文本"
+    )
+
+    parser.add_argument(
+        "--business-scenario", "-S",
+        type=str,
+        default=None,
+        help=(
+            "具体业务场景说明（可选），例如：汽车贷款外呼、续保挽留、试驾预约；"
+            "用于让主干 journey、术语、话术与工具更贴合该场景"
+        ),
+    )
+
+    parser.add_argument(
+        "--step1-main-sop-file",
+        type=str,
+        default=None,
+        help=(
+            "Step2 生成问题时使用的 Step1 人工确认主SOP输入。"
+            "既支持文件路径（main_sop.md），也支持直接传入 markdown 内容。"
+        ),
+    )
+
+    parser.add_argument(
+        "--questions",
+        type=str,
+        default=None,
+        help=(
+            "与 API 一致的澄清问答 JSON 数组字符串，例如 "
+            '[{"question":"...","answer":"..."},...]。'
+            "在 --start-step >= 3 时，若提供本参数，会在输出目录写入 Step1/Step2 种子文件后再续跑；"
+            "需同时提供 --step1-main-sop-file。"
+        ),
     )
     
     parser.add_argument(
@@ -76,6 +236,14 @@ def parse_args():
     )
     
     parser.add_argument(
+        "--execution-mode",
+        type=str,
+        choices=["single", "pipeline"],
+        default="pipeline",
+        help="执行模式：single（单步）或 pipeline（多步，默认）",
+    )
+
+    parser.add_argument(
         "--start-step",
         type=int,
         default=1,
@@ -86,9 +254,9 @@ def parse_args():
     parser.add_argument(
         "--end-step",
         type=int,
-        default=5,
+        default=9,
         choices=range(1, 10),
-        help="结束步骤（1-9，默认：5）"
+        help="结束步骤（1-9，默认：9）"
     )
     
     parser.add_argument(
@@ -146,6 +314,12 @@ def parse_args():
             "Parlant 配置包在 parlant_agent_config/agents/<name>/ 下的目录名（英文/数字/下划线，"
             "不传则仍由业务描述启发式推导）"
         ),
+    )
+    parser.add_argument(
+        "--supported-languages",
+        type=str,
+        default=None,
+        help='支持语言，逗号分隔，例如: "zh-CN,en-US" 或 "中文,英文"',
     )
 
     return parser.parse_args()
@@ -261,10 +435,10 @@ async def run_system(args):
         import shutil
         output_base_path = Path(args.output_dir)
         if output_base_path.exists():
-            # v2（9 步法）步骤目录名称映射
+            # v2（9 步法）步骤目录名称映射（新语义）
             step_dir_map = {
-                1: "step1_requirement_clarification",
-                2: "step2_objective_alignment_main_sop",
+                1: "step1_objective_alignment_main_sop",
+                2: "step2_requirement_clarification",
                 3: "step3_global_rules_and_glossary",
                 4: "step4_user_profile",
                 5: "step5_branch_sop_parallel",
@@ -304,16 +478,51 @@ async def run_system(args):
                         except Exception as e:
                             logger.error(f"删除 Step {step_num} 额外输出目录失败: {e}")
 
+    supported_languages = parse_supported_languages(getattr(args, "supported_languages", None))
+    primary_language = get_primary_language(supported_languages)
+    logger.info(f"语言配置：primary={primary_language}, supported={supported_languages}")
+
     # 准备上下文
     context = {
         "business_desc": args.business_desc,
+        "business_scenario": getattr(args, "business_scenario", None) or "",
+        "step1_main_sop_file": getattr(args, "step1_main_sop_file", None) or "",
         "mock_mode": mock_mode,
         "debug_mode": debug_mode,
         "force_rerun": args.force_rerun,
         "skip_clarification": args.skip_clarification,
         "agent_package_name": getattr(args, "agent_name", None),
+        "context_supported_languages": getattr(args, "supported_languages", None),
+        "supported_languages": supported_languages,
+        "primary_language": primary_language,
     }
     context.update(_resolve_private_knowledge_context())
+
+    output_base = Path(args.output_dir)
+    if int(args.start_step) >= 3 and getattr(args, "questions", None):
+        try:
+            questions_list = parse_questions_json(args.questions)
+        except Exception as e:
+            raise ValueError(f"解析 --questions 失败: {e}") from e
+        step1_text = (getattr(args, "step1_main_sop_file", None) or "").strip()
+        if not step1_text:
+            raise ValueError(
+                "使用 --questions 且 --start-step >= 3 时，必须同时提供 --step1-main-sop-file "
+                "（主 SOP 的 markdown 文件路径、@ 分隔简要节点、或直接传入 markdown 文本）"
+            )
+        seed_step1_step2_for_step3_resume(
+            output_root=output_base,
+            step1_main_sop_text=step1_text,
+            business_desc=(args.business_desc or "").strip(),
+            business_scenario=(getattr(args, "business_scenario", None) or "").strip(),
+            questions=questions_list,
+        )
+        logger.info(
+            "已从 --questions 与 --step1-main-sop-file 写入 Step1/Step2 种子文件（与 API question-confirm 行为对齐）"
+        )
+
+    # 人工修改后续跑闭环：从 Step3+ 起自动回读并校验 Step1/Step2 人工可编辑文件。
+    load_resume_manual_inputs(Path(args.output_dir), int(args.start_step), context)
     
     # 运行步骤
     if args.business_desc:
@@ -321,8 +530,21 @@ async def run_system(args):
         logger.info(f"执行业务描述：{desc_preview}")
     else:
         logger.info("未提供业务描述，将在需求澄清步骤中生成")
+    bs = getattr(args, "business_scenario", None) or ""
+    if bs.strip():
+        sp = bs[:80] + "..." if len(bs) > 80 else bs
+        logger.info(f"具体业务场景：{sp}")
     if getattr(args, "agent_name", None):
         logger.info(f"已指定 agent 配置包目录名（Step7）：{args.agent_name}")
+    # 统一 single/pipeline 两种执行模式
+    if args.execution_mode == "single":
+        args.end_step = args.start_step
+    if args.start_step > args.end_step:
+        raise ValueError(
+            f"步骤范围非法：start_step({args.start_step}) 不能大于 end_step({args.end_step})"
+        )
+
+    logger.info(f"执行模式：{args.execution_mode}")
     logger.info(f"执行步骤：{args.start_step} -> {args.end_step}")
     logger.info("")
     
@@ -345,11 +567,18 @@ async def run_system(args):
         logger.info(f"  进行中：{summary['running']}")
         logger.info("=" * 60)
         
-        # 如果有需求澄清的输出，显示提示
-        if step_manager.is_step_completed(1):
-            requirement_clarification_dir = step_manager.get_step_output_dir(1)
-            questions_file = requirement_clarification_dir / "clarification_questions.md"
-            if questions_file.exists():
+        # 若有需求澄清（Step2）输出且本轮实际执行了 Step2，显示下一步提示（避免从 Step3 续跑时误报）
+        if step_manager.is_step_completed(2) and step_range_includes_step2(
+            args.start_step, args.end_step
+        ):
+            clarification_dir = step_manager.get_step_output_dir(2)
+            question_candidates = [
+                clarification_dir / "step2_clarification_questions.md",
+                clarification_dir / "step1_clarification_questions.md",
+                clarification_dir / "clarification_questions.md",        # 兼容历史命名
+            ]
+            questions_file = next((p for p in question_candidates if p.exists()), None)
+            if questions_file is not None:
                 logger.info("")
                 logger.info("需求澄清完成！问题清单已保存到：")
                 logger.info(f"   {questions_file.absolute()}")
@@ -358,10 +587,10 @@ async def run_system(args):
                 logger.info("  1. 查看并回答问题清单中的问题")
                 if args.business_desc:
                     logger.info(f"  2. 继续执行后续步骤:")
-                    logger.info(f"     python -m mining_agents.main --business-desc \"{args.business_desc}\" --start-step 2")
+                    logger.info(f"     python -m mining_agents.main --business-desc \"{args.business_desc}\" --start-step 3")
                 else:
                     logger.info(f"  2. 补充业务描述后继续执行后续步骤:")
-                    logger.info(f"     python -m mining_agents.main --business-desc \"<您的业务描述>\" --start-step 2")
+                    logger.info(f"     python -m mining_agents.main --business-desc \"<您的业务描述>\" --start-step 3")
         
     except Exception as e:
         logger.error("")

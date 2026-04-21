@@ -1,0 +1,41 @@
+{
+  "agent_id": "kyoroei_insurance_retention_001",
+  "journey": {
+    "description": "围绕业务目标提供结构化、合规化客服流程支持"
+  },
+  "retrievers": [
+    {
+      "id": "retriever_product_catalog",
+      "title": "产品资料检索器",
+      "description": "检索产品型号、配置与卖点信息"
+    },
+    {
+      "id": "retriever_policy_knowledge",
+      "title": "合规知识检索器",
+      "description": "检索合规披露、审批话术与政策边界"
+    }
+  ],
+  "variables": [
+    {
+      "title": "customer_intent_stage",
+      "description": "客户当前意向阶段（认知/评估/决策）"
+    },
+    {
+      "title": "objection_type",
+      "description": "客户主要异议类型（价格/时机/信任等）"
+    },
+    {
+      "title": "opt_out_requested",
+      "description": "客户是否明确提出退订或不再联系"
+    },
+    {
+      "title": "compliance_risk_level",
+      "description": "当前对话合规风险等级"
+    },
+    {
+      "title": "next_action",
+      "description": "当前约定的下一步动作（回访/发资料/结束）"
+    }
+  ],
+  "remark": "Semantic summary for runtime and design alignment"
+}

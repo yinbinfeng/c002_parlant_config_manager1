@@ -28,13 +28,34 @@ ENV/
 
 # IDE
 .vscode/
+.cursor/
+.lingma/
+.trae/
+.venv
+bkp/
+output/
+tests/
+test_result/
+temp/
+tools/
+.env.example
+batch_scenarios.json
+changelog.md
+check_syntax_report.md
+creat_new_env.bat
+debug-ced296.log
+pytest.ini
+run_batch_retry.bat
+run.sh
+start_ui_mock.bat
+start_ui_mock.sh
 .idea/
+.coverage
 *.swp
 *.swo
 *~
 
 # 环境变量
-.env
 .env.local
 
 # 敏感数据
