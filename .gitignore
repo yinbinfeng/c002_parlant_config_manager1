@@ -89,3 +89,7 @@ htmlcov/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local credentials and backups
+/.env
+/.env.bak
