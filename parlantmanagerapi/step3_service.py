@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Dict, List
 from datetime import datetime
+from uuid import uuid4
 
 from src.mining_agents.engine import build_core_engine
 from src.mining_agents.utils.model_name_resolver import ensure_dotenv_loaded
@@ -222,15 +223,6 @@ def sanitize_question_confirm_questions(
             )
         cleaned.append(row)
     return cleaned, reports
-
-
-def _normalize_run_key(raw: str) -> str:
-    token = (raw or "").strip() or datetime.now().strftime("%Y%m%d%H%M%S")
-    safe = "".join(ch if (ch.isalnum() or ch in ("-", "_")) else "_" for ch in token)
-    if len(safe) <= 24:
-        return safe
-    digest = hashlib.sha1(safe.encode("utf-8")).hexdigest()[:8]
-    return f"{safe[:15]}_{digest}"
 
 
 def _api3_language_context(raw_supported_languages: str) -> Dict[str, Any]:
@@ -743,19 +735,11 @@ def _attach_failed_gate_diagnostics(
 
 def _persist_pipeline_output(
     output_root: Path,
-    *,
-    task_id: str,
-    agent_name: str,
-    debug_output_dir: str,
 ) -> None:
     """best-effort 将临时管线产物复制到持久目录；失败仅记录日志，不影响主结果返回。"""
     project_root = Path(__file__).resolve().parents[1]
-    base = (
-        Path(debug_output_dir).resolve()
-        if (debug_output_dir or "").strip()
-        else (project_root / "output" / "parlantmanager_api_runs").resolve()
-    )
-    run_key = _normalize_run_key(task_id)
+    base = (project_root / "output" / "parlantmanager_api_runs").resolve()
+    run_key = uuid4().hex
     persist_dir = base / f"question_confirm_{run_key}"
     # 预判 Windows 长路径：以实际最长落盘文件路径为基准，必要时改用更短目录避免 WinError 206。
     try:
@@ -768,11 +752,8 @@ def _persist_pipeline_output(
         longest_rel = ""
     projected_deep_path = persist_dir / "pipeline_output" / longest_rel
     if os.name == "nt" and len(str(projected_deep_path.resolve())) >= 240:
-        short_key = hashlib.sha1(f"{run_key}:{agent_name}".encode("utf-8")).hexdigest()[:10]
-        persist_dir = (project_root / "output" / "_q" / short_key).resolve()
-    if persist_dir.exists():
-        shutil.rmtree(persist_dir, ignore_errors=True)
-    persist_dir.mkdir(parents=True, exist_ok=True)
+        persist_dir = (project_root / "output" / "_q" / run_key[:10]).resolve()
+    persist_dir.mkdir(parents=True, exist_ok=False)
     pipeline_out = persist_dir / "pipeline_output"
     try:
         shutil.copytree(_win_long_path(output_root), _win_long_path(pipeline_out), dirs_exist_ok=True)
@@ -782,9 +763,7 @@ def _persist_pipeline_output(
         if _contains_winerror_206(e):
             fallback_dir = (project_root / "output" / "_short" / f"qc_{run_key}").resolve()
             try:
-                if fallback_dir.exists():
-                    shutil.rmtree(fallback_dir, ignore_errors=True)
-                fallback_dir.mkdir(parents=True, exist_ok=True)
+                fallback_dir.mkdir(parents=True, exist_ok=False)
                 shutil.copytree(
                     _win_long_path(output_root),
                     _win_long_path(fallback_dir / "pipeline_output"),
@@ -1094,7 +1073,6 @@ async def run_step3_to_step9_and_get_final_sop(
     source_sop_text: str = "",
     task_id: str = "",
     persist_artifacts: bool = False,
-    debug_output_dir: str = "",
     industry: str = "",
     industry_desc: str = "",
     use_case: str = "",
@@ -1950,12 +1928,7 @@ async def run_step3_to_step9_and_get_final_sop(
                     bool(context.get("rework_budget_exhausted")),
                 )
             if persist_artifacts:
-                _persist_pipeline_output(
-                    output_root,
-                    task_id=task_id,
-                    agent_name=agent_name,
-                    debug_output_dir=debug_output_dir,
-                )
+                _persist_pipeline_output(output_root)
             activate_api3_main_journeys(final_sop)
             if gate.get("productionReady"):
                 try:

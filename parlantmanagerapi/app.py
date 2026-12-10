@@ -85,9 +85,9 @@ async def create_agent(request: CreateAgentRequest) -> CreateAgentResponse:
         business_desc = f"{(request.industry or '').strip()}。{(request.industryDesc or '').strip()}".strip("。 ").strip()
         business_scenario = f"{(request.useCase or '').strip()}。{(request.useCaseDesc or '').strip()}".strip("。 ").strip()
         if not (request.industryDesc or "").strip():
-            raise ValueError("industryDesc must not be empty")
+            raise HTTPException(status_code=422, detail="industryDesc must not be empty")
         if not (request.useCaseDesc or "").strip():
-            raise ValueError("useCaseDesc must not be empty")
+            raise HTTPException(status_code=422, detail="useCaseDesc must not be empty")
         sop = await run_step1_and_get_sop(
             business_desc=business_desc,
             business_scenario=business_scenario,
@@ -106,8 +106,11 @@ async def create_agent(request: CreateAgentRequest) -> CreateAgentResponse:
             supportedLanguages=request.supportedLanguages,
             sop=sop,
         )
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"create-agent failed: {type(e).__name__}: {e}")
+        logger.error("create-agent failed error_type={}", type(e).__name__)
+        raise HTTPException(status_code=500, detail="create-agent failed") from e
 
 
 @app.post("/parlantmanager/sop-confirm", response_model=SopConfirmResponse)
@@ -118,11 +121,11 @@ async def sop_confirm(request: SopConfirmRequest) -> SopConfirmResponse:
         business_desc = f"{(request.industry or '').strip()}。{(request.industryDesc or '').strip()}".strip("。 ").strip()
         business_scenario = f"{(request.useCase or '').strip()}。{(request.useCaseDesc or '').strip()}".strip("。 ").strip()
         if not (request.industryDesc or "").strip():
-            raise ValueError("industryDesc must not be empty")
+            raise HTTPException(status_code=422, detail="industryDesc must not be empty")
         if not (request.useCaseDesc or "").strip():
-            raise ValueError("useCaseDesc must not be empty")
+            raise HTTPException(status_code=422, detail="useCaseDesc must not be empty")
         if not (request.sop or "").strip():
-            raise ValueError("sop must not be empty")
+            raise HTTPException(status_code=422, detail="sop must not be empty")
 
         from src.mining_agents.utils.sop_document_parser import (
             promote_thin_procedure_from_reference,
@@ -166,6 +169,8 @@ async def sop_confirm(request: SopConfirmRequest) -> SopConfirmResponse:
             len(sop_markdown),
         )
         return response
+    except HTTPException:
+        raise
     except Exception as e:
         from src.mining_agents.utils.sop_llm_skeleton import SopSkeletonQualityError
 
@@ -199,13 +204,18 @@ async def sop_confirm(request: SopConfirmRequest) -> SopConfirmResponse:
                     "请检查网络/VPN、OPENAI_BASE_URL 与 OPENAI_API_KEY 是否可用后重试。"
                 ),
             ) from e
-        raise HTTPException(status_code=500, detail=f"sop-confirm failed: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=500, detail="sop-confirm failed") from e
 
 
 @app.post("/parlantmanager/question-confirm", response_model=QuestionConfirmResponse)
 async def question_confirm(request: QuestionConfirmRequest) -> QuestionConfirmResponse:
     _log_api_request("question-confirm", request.model_dump())
     try:
+        if (request.debugOutputDir or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="debugOutputDir is no longer accepted; artifacts use a server-managed directory",
+            )
         if request.confirmedVariables is not None or request.confirmedInputDigest is not None:
             raise HTTPException(
                 status_code=422,
@@ -215,13 +225,13 @@ async def question_confirm(request: QuestionConfirmRequest) -> QuestionConfirmRe
         business_desc = f"{(request.industry or '').strip()}。{(request.industryDesc or '').strip()}".strip("。 ").strip()
         business_scenario = f"{(request.useCase or '').strip()}。{(request.useCaseDesc or '').strip()}".strip("。 ").strip()
         if not (request.industryDesc or "").strip():
-            raise ValueError("industryDesc must not be empty")
+            raise HTTPException(status_code=422, detail="industryDesc must not be empty")
         if not (request.useCaseDesc or "").strip():
-            raise ValueError("useCaseDesc must not be empty")
+            raise HTTPException(status_code=422, detail="useCaseDesc must not be empty")
         if not (confirmed_sop or "").strip():
-            raise ValueError("sop must not be empty")
+            raise HTTPException(status_code=422, detail="sop must not be empty")
         if not request.questions:
-            raise ValueError("questions must not be empty")
+            raise HTTPException(status_code=422, detail="questions must not be empty")
 
         # API3 receives confirmed answers. Their semantic normalization has one
         # owner inside step3_service; the HTTP boundary passes them losslessly.
@@ -239,7 +249,6 @@ async def question_confirm(request: QuestionConfirmRequest) -> QuestionConfirmRe
             questions=questions_payload,
             task_id=request.taskId,
             persist_artifacts=bool(request.persistArtifacts),
-            debug_output_dir=(request.debugOutputDir or "").strip(),
             industry=request.industry,
             industry_desc=request.industryDesc,
             use_case=request.useCase,
@@ -266,5 +275,6 @@ async def question_confirm(request: QuestionConfirmRequest) -> QuestionConfirmRe
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"question-confirm failed: {type(e).__name__}: {e}")
+        logger.error("question-confirm failed error_type={}", type(e).__name__)
+        raise HTTPException(status_code=500, detail="question-confirm failed") from e
 

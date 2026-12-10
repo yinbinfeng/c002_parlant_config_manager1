@@ -5,8 +5,6 @@ from typing import Any, Dict, List, Optional
 from pathlib import Path
 import json
 import yaml
-import os
-import platform
 
 from ..utils.logger import logger
 
@@ -300,17 +298,7 @@ class FileServiceManager:
         Returns:
             文件大小
         """
-        # 使用 shell 命令获取文件大小
-        import platform
-        system = platform.system()
-        
-        if system == "Windows":
-            command = f'powershell -Command "(Get-Item \'{file_path}\').Length"'
-        else:
-            command = f"stat -c %s {file_path}"
-        
-        result = await self.toolkit.execute_shell(command)
-        return int(result.strip())
+        return Path(file_path).stat().st_size
     
     async def file_exists(self, file_path: str) -> bool:
         """检查文件是否存在
@@ -360,30 +348,11 @@ class FileServiceManager:
         Returns:
             匹配的文件路径列表
         """
-        import platform
-        system = platform.system()
-        
-        if system == "Windows":
-            if recursive:
-                command = f'dir /s /b "{dir_path}\\{pattern}"'
-            else:
-                command = f'dir /b "{dir_path}\\{pattern}"'
-        else:
-            if recursive:
-                command = f'find {dir_path} -name "{pattern}"'
-            else:
-                command = f'ls -d {dir_path}/{pattern}'
-        
-        result = await self.toolkit.execute_shell(command)
-        
-        # 解析结果
-        files = []
-        for line in result.strip().split('\n'):
-            line = line.strip()
-            if line:
-                files.append(line)
-        
-        return files
+        root = Path(dir_path)
+        if not root.is_dir():
+            raise NotADirectoryError(dir_path)
+        matches = root.rglob(pattern) if recursive else root.glob(pattern)
+        return sorted(str(path) for path in matches if path.is_file())
     
     async def get_directory_structure(
         self, 
