@@ -1,0 +1,21 @@
+{language_instruction}
+
+Complete only the explicitly listed missing runtime variables.
+
+Input JSON:
+{context_element_input_json}
+
+Return this JSON shape only:
+{
+  "variables": [
+    {
+      "id": "ascii_snake_case_id",
+      "description": "runtime meaning",
+      "source_evidence": "exact substring copied from the supplied evidence",
+      "used_by": ["state_transition"]
+    }
+  ]
+}
+
+Allowed used_by values: state_transition, guideline_condition, guideline_action,
+canned_response, tool_input. Return {"variables": []} if no grounded item can be produced.

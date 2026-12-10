@@ -169,13 +169,11 @@ def answers_document_to_flat_map(
     if not isinstance(qs, list):
         return {}
     out: Dict[str, str] = {}
-    for item in qs:
+    for idx, item in enumerate(qs, start=1):
         if not isinstance(item, dict):
             continue
-        qid = str(item.get("id", "")).strip()
+        qid = str(item.get("id", "")).strip() or f"q{idx}"
         ans = (item.get("answer") or "").strip()
-        if not qid:
-            continue
         if not ans or ans == placeholder:
             continue
         if _is_placeholder(ans):

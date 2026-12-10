@@ -175,7 +175,7 @@ def parse_args():
         type=str,
         default=None,
         help=(
-            "具体业务场景说明（可选），例如：汽车贷款外呼、续保挽留、试驾预约；"
+            "具体业务场景说明（可选），例如：身份核验、材料确认、进度查询、异常升级；"
             "用于让主干 journey、术语、话术与工具更贴合该场景"
         ),
     )
@@ -445,13 +445,13 @@ async def run_system(args):
                 6: "step6_edge_cases",
                 7: "step_extract_canned_obs",
                 8: "step7_config_assembly",
-                9: "step8_validation",
+                9: "step9_translation",
             }
             
             # 每个步骤额外输出的文件夹（除了step目录外）
             step_extra_outputs = {
-                8: ["parlant_agent_config"],  # Step8 输出 parlant_agent_config
-                9: ["final_parlant_config"],   # Step9 输出 final_parlant_config（校验后的最终版本）
+                8: ["parlant_agent_config", "final_parlant_config"],
+                9: ["translated_final_sop_config"],
             }
             
             # 删除指定步骤的目录
@@ -745,11 +745,9 @@ def main():
     if args.mode == "fix":
         logger.info("Fix Mode On - 使用固化配置")
         if not args.business_desc:
-            args.business_desc = """作为一个共荣保险的外呼营销客服，我的主要目标是打电话推销我们的保险，我会确认用户身份，\
-            确认用户需求，给用户进行推销，如果用户不愿意继续接听，我会想办法进行挽留，当挽留住用户后，\
-            我会开始按照用户需求介绍产品，并解答任何疑问，之后跟进用户下一步动作。其中，一些注意事项，\
-            是挽留是最难的，如果挽留不住用户，后面的流程都不回被提及。另外，你需要遵守日本的相关保险行业的要求。\
-            开场和结束你需要使用固定话术，同时，你对用户最多只能一次挽留。你还要避免用户投诉，这回造成巨大的风险。       
+            args.business_desc = """作为一个客服 Agent，我需要确认用户身份和具体诉求，说明当前业务的办理规则、所需材料、进度状态和后续动作。\
+            当用户信息不足、规则不满足、系统异常或用户要求人工协助时，需要给出清晰的澄清问题、合规说明和升级路径。\
+            开场、关键告知和结束语需要保持一致，避免越权承诺、遗漏隐私告知或跳过必要校验。
                  """
         args.output_dir = "./output"
         args.verbose = True

@@ -1,0 +1,19 @@
+{mirror_retry_block}请精炼以下上下文信号包，确保 observation 用于门控、guideline 用于窄口径动作。
+
+## 门控目录 scene_analysis（Step3 LLM+DR 分析结果，优先遵循）
+{scene_analysis}
+
+## 门控目录原文（如有）
+{context_signal_catalog_json}
+
+【DeepResearch 证据】
+{deep_research_text}
+
+【当前 agent_observations】
+{observations_json}
+
+【当前 agent_guidelines】
+{guidelines_json}
+
+输出 JSON（字段完整，ID 不变）：
+{"agent_guidelines":[],"agent_observations":[],"refinement_notes":["说明每条修改原因"]}

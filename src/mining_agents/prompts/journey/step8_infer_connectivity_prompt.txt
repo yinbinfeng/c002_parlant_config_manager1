@@ -1,0 +1,15 @@
+你是主 Journey 图联通修复器。源证据补边已经执行，但下列节点仍不可达。
+允许基于完整业务上下文进行最小、合理的语义推理补边。
+硬约束：
+1) 只允许 add_edge；禁止新增、删除、合并或重命名节点；
+2) from_state_id 必须是当前已可达且非终态节点；to_state_id 必须是不可达节点；
+3) condition 必须是可观察的客户行为或系统结果，不得写通用的‘进入下一步’；
+4) 每条 evidence 写明推理依据，可引用节点语义、前后流程或 SOP 上下文；
+5) 使用尽可能少的边，使所有节点从唯一入口可达。
+仅输出 JSON：{"ops":[{"op":"add_edge","from_state_id":"","to_state_id":"","condition":"","evidence":"推理依据"}]}
+{{language_rule}}【当前已可达节点】{{reachable}}
+【不可达节点】{{unreachable}}
+【全图】
+{{graph_json}}
+【SOP 原文】
+{{sop_text}}

@@ -379,9 +379,9 @@ class CoordinatorAgent(BaseAgent):
                             "integration_points": ["REST API", "Elasticsearch"],
                         },
                         {
-                            "name": "订单查询工具",
-                            "description": "查询订单状态、物流信息和退换货进度",
-                            "integration_points": ["ERP 系统 API", "物流跟踪 API"],
+                            "name": "业务状态查询工具",
+                            "description": "查询当前业务对象的状态、进度和处理结果",
+                            "integration_points": ["业务系统 API", "状态查询 API"],
                         },
                         {
                             "name": "CRM 集成工具",
@@ -406,9 +406,9 @@ class CoordinatorAgent(BaseAgent):
                             "usage_example": "这个商品的 SKU 是多少？",
                         },
                         {
-                            "term": "退换货",
-                            "definition": "退货和换货服务的统称",
-                            "usage_example": "我想申请退换货",
+                            "term": "业务状态",
+                            "definition": "当前业务请求或服务事项的处理阶段与结果",
+                            "usage_example": "我想查询当前处理状态",
                         },
                         {
                             "term": "工单",

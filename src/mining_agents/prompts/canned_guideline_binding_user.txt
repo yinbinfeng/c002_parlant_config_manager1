@@ -1,0 +1,12 @@
+请为以下业务场景挑选 4～6 条 guideline↔canned 强绑定。
+
+业务描述：
+{business_desc}
+
+{business_scenario_block}
+
+agent_guidelines:
+{guidelines_json}
+
+agent_canned_responses:
+{canned_json}

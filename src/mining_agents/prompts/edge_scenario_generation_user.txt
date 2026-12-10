@@ -1,0 +1,27 @@
+请判断节点 `{node_id}`（{node_name}）是否需要边缘场景。
+
+## 业务描述
+{business_desc}
+
+{business_scenario_block}
+
+## Step1 主SOP
+{main_sop_markdown}
+
+## Step2 澄清
+{clarification_answers_text}
+
+## 节点级澄清（高优先级）
+{node_specific_clarification}
+
+## 必须覆盖要求
+{hard_requirements_json}
+
+## Blueprint
+{blueprint_snippet}
+
+## Deep Research
+{deep_research_text}
+
+## 输出（JSON 数组，无场景则 []）
+[{"scene_key":"","scene_short_title":"","scene_description":"","trigger_examples":[]}]

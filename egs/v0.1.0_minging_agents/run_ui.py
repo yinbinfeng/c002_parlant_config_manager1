@@ -17,10 +17,10 @@ from pathlib import Path
 import yaml
 
 # Add project root to Python path（保证可 import src.*）
-project_root = Path(__file__).parent.parent.parent
+project_root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(project_root))
 
-DEFAULT_ENV_FILE = r"E:\cursorworkspace\c002_parlant_config_manager1\.env"
+DEFAULT_ENV_FILE = str(project_root / ".env")
 UI_MOCK_DIR = Path(__file__).parent / "config" / "mock"
 UI_EXAMPLES_CONFIG_PATH = UI_MOCK_DIR / "ui_examples.yaml"
 

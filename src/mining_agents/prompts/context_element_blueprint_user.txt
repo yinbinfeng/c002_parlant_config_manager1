@@ -1,0 +1,62 @@
+{language_instruction}
+
+请基于以下输入，输出 Parlant Variable Blueprint。
+
+输入：
+{context_element_input_json}
+
+输出 JSON Schema：
+{
+  "schema_version": 1,
+  "agent_level": {
+    "tools": [],
+    "retrievers": [],
+    "glossary_terms": [],
+    "variables": [
+      {
+        "name": "customer_name",
+        "description": "外呼前随任务提供的客户姓名",
+        "source_evidence": "原始 SOP 中连续出现的原文短句",
+        "source_span": "包含该字段、可唯一定位的原文片段",
+        "source_node_id": "node_002",
+        "value_source": "pre_call_input",
+        "binding_hint": "原句中需要使用该值的词组",
+        "required": false,
+        "source": "outbound_task",
+        "used_by": ["journey_chat_state", "guideline_condition"]
+      }
+    ]
+  },
+  "journey_level": [
+    {
+      "node_id": "node_002",
+      "node_name": "与输入一致",
+      "needed_tools": [],
+      "needed_retrievers": [],
+      "needed_glossary": [],
+      "needed_variables": [
+        {
+          "name": "customer_name",
+          "used_by": ["journey_chat_state", "guideline_condition"]
+        }
+      ],
+      "reasoning": {
+        "variables": "该节点需要或不需要 Variables 的原因"
+      }
+    }
+  ]
+}
+
+兼容字段 tools、retrievers、glossary_terms、needed_tools、needed_retrievers、needed_glossary 必须保留且固定输出空数组，不得向其中生成任何元素。
+
+journey_level 必须覆盖输入中的全部主 SOP 节点，node_id 和 node_name 必须与输入一致。只在节点确实需要读取或更新某个 Variable 时填写 needed_variables，否则输出空数组。
+
+Variables 声明规则：
+- 所有 Variable 的完整定义必须统一放在 agent_level.variables，包括 name、description、source 和 used_by。
+- 每个定义还必须包含 source_evidence、source_node_id、value_source、binding_hint、required；显式占位符给出 source_marker，多个【XX】字段还要分别给出唯一的 source_span；具体字面值经已确认问答证明会变化时才可附加 source_literal。
+- 仅当变量确实驱动已有边时填写 route_values；每一项的 target_node_id 和 source_evidence 必须来自输入 SOP，正反取值不得漏掉。其他变量填空数组。
+- needed_variables 只是节点对 Agent 级 Variable 的引用，只输出 name 和该节点实际使用的 used_by。
+- needed_variables 中的每个 name 都必须存在于 agent_level.variables；禁止只在节点级定义 Variable。
+- agent_level.variables 中同名 Variable 只能出现一次。只要任一节点的 needed_variables 非空，agent_level.variables 就必须非空。
+
+仅输出 JSON。

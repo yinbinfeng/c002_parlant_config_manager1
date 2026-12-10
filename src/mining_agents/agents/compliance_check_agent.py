@@ -10,9 +10,10 @@ ComplianceCheckAgent:
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-import json
 
 from .base_agent import BaseAgent
 
@@ -23,6 +24,14 @@ def _as_list(x: Any) -> List[Any]:
     if isinstance(x, list):
         return x
     return [x]
+
+
+def _node_id_from_step5_journey_path(path: Path) -> Optional[str]:
+    for part in path.parts:
+        if part.startswith("node_node_"):
+            return part[len("node_") :]
+    m = re.search(r"node_(node_\d+)", path.as_posix())
+    return m.group(1) if m else None
 
 
 def _load_json(path: Path) -> Tuple[Optional[Any], Optional[str]]:
@@ -71,16 +80,10 @@ class ComplianceCheckAgent(BaseAgent):
                         gl = data.get("agent_guidelines")
                         if not isinstance(gl, list) or len(gl) == 0:
                             issues.append(f"agent_guidelines_empty: {p}")
-                # step3_glossary_master.json
+                # step3_glossary_master.json（glossary 元素已整体下线：术语库固定为空，仅校验 JSON 结构）
                 if p.name == "step3_glossary_master.json":
                     if not isinstance(data, dict):
                         issues.append(f"glossary_master_not_object: {p}")
-                    else:
-                        if not data.get("agent_id"):
-                            issues.append(f"glossary_master_missing_agent_id: {p}")
-                        terms = data.get("terms")
-                        if not isinstance(terms, list) or len(terms) == 0:
-                            issues.append(f"glossary_master_terms_empty: {p}")
                 # agent_canned_responses.json（可选）
                 if p.name == "agent_canned_responses.json":
                     if not isinstance(data, dict):
@@ -96,6 +99,8 @@ class ComplianceCheckAgent(BaseAgent):
                 if p.name == "agent_user_profiles.json":
                     if not isinstance(data, dict):
                         issues.append(f"user_profiles_not_object: {p}")
+                    elif data.get("skipped") is True or data.get("skip_reason") == "pipeline_step_disabled":
+                        pass  # Step4 已配置关闭，空壳画像合法
                     else:
                         if not data.get("agent_id"):
                             issues.append(f"user_profiles_missing_agent_id: {p}")
@@ -113,8 +118,20 @@ class ComplianceCheckAgent(BaseAgent):
                         issues.append(f"step5_journey_invalid: {p}")
                     else:
                         states = data.get("sop_states") or []
-                        if not (5 <= len(states) <= 10):
-                            issues.append(f"step5_journey_state_count_out_of_range({len(states)}): {p}")
+                        min_states = int(context.get("branch_state_min") or 5)
+                        max_states = int(context.get("branch_state_max") or 10)
+                        bounds_map = context.get("branch_state_bounds_by_node") or {}
+                        node_id = _node_id_from_step5_journey_path(p)
+                        if node_id and isinstance(bounds_map, dict):
+                            row = bounds_map.get(node_id)
+                            if isinstance(row, dict):
+                                min_states = int(row.get("min", min_states))
+                                max_states = int(row.get("max", max_states))
+                        if not (min_states <= len(states) <= max_states):
+                            issues.append(
+                                f"step5_journey_state_count_out_of_range({len(states)}, "
+                                f"expected {min_states}-{max_states}): {p}"
+                            )
                 if p.name.startswith("step5_guidelines_"):
                     if not isinstance(data, dict):
                         issues.append(f"step5_guidelines_not_object: {p}")
@@ -129,9 +146,13 @@ class ComplianceCheckAgent(BaseAgent):
                     if not isinstance(data, dict):
                         issues.append(f"step5_glossary_not_object: {p}")
                     else:
-                        # 如果模型决策跳过，则不检查terms是否为空
-                        if data.get("skipped_by_model") is True:
-                            pass  # 模型决策跳过，不检查
+                        # 模型跳过 / 策略关闭子节点术语时，允许空 terms
+                        if (
+                            data.get("skipped_by_model") is True
+                            or data.get("skipped") is True
+                            or str(data.get("skip_reason") or "") == "branch_glossary_disabled"
+                        ):
+                            pass
                         else:
                             terms = data.get("terms")
                             if not isinstance(terms, list) or len(terms) == 0:
@@ -141,8 +162,14 @@ class ComplianceCheckAgent(BaseAgent):
                         issues.append(f"step5_tools_not_object: {p}")
                     else:
                         tools = data.get("tools")
-                        if not isinstance(tools, list) or len(tools) == 0:
-                            issues.append(f"step5_tools_empty: {p}")
+                        if not isinstance(tools, list):
+                            issues.append(f"step5_tools_not_list: {p}")
+                        variables = data.get("variables")
+                        if variables is not None and not isinstance(variables, list):
+                            issues.append(f"step5_variables_not_list: {p}")
+                        remark = str(data.get("remark") or "").strip()
+                        if len(tools or []) == 0 and not remark:
+                            issues.append(f"step5_tools_empty_without_remark: {p}")
 
             if stage == "step6_edge_cases":
                 # edge case list

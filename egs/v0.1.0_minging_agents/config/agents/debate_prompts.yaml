@@ -211,6 +211,20 @@ debate_config:
   max_rounds: 3
   max_iters_per_agent: 3
 
+main_sop_business_text_rules:
+  description: "主SOP文本需业务可读，不得出现机器条件表达式"
+  forbidden_patterns:
+    - " AND "
+    - " OR "
+    - " IN("
+    - "IS NOT NULL"
+    - "= true"
+    - "= false"
+  required_semantics:
+    - "当...时"
+    - "本节点完成条件"
+    - "合规"
+
 mock_opinions:
   domain_expert:
     - "建议采用微服务架构，便于后续扩展和维护"

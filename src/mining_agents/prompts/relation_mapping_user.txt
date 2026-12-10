@@ -1,0 +1,17 @@
+请输出 guideline 强关系映射 JSON（格式见 system 说明）。
+
+业务描述:
+{business_desc}
+
+{business_scenario_block}
+refined_main_sop:
+{refined_sop_json}
+
+agent_guidelines:
+{guidelines_json}
+
+agent_observations:
+{observations_json}
+
+agent_canned_responses:
+{canned_json}

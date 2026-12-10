@@ -1,0 +1,15 @@
+【失败原因】{failure_reason}
+
+【业务描述】
+industry: {industry}
+use_case: {use_case}
+business_desc: {business_desc}
+{scenario_block}
+
+【研究证据】
+{source_text}
+
+语言: {language}
+
+【Language Policy】
+{language_instruction}

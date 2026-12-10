@@ -1,0 +1,48 @@
+{{language_rule}}你是对话状态机文案专家。【拓扑已锁定】下列 node_id 与 allowed_targets 为唯一合法图，你只填写文案，禁止增删节点、禁止改 target_state_id、禁止发明新边。
+
+【输出】仅输出合法 JSON（无 markdown）：
+{
+  "journey_triggers": [{"content": "{{trigger_example}}", "trigger_examples": ["{{human_example}}", "另一条完整客户原话"], "description_examples": ["{{human_example}}", "另一种自然说法", "更具体的客户原话", "补充场景话术", "第五条客户原话"], "evidence": "{{evidence_example}}"}],
+  "nodes": [
+    {
+      "node_id": "node_xxx",
+      "instruction": "{{instruction_example}}",
+      "speak_scripts": ["{{script_example}}"],
+      "node_key_info": "{{key_info_example}}",
+      "edge_conditions": [
+        {"target_state_id": "must be in allowed_targets", "condition": "{{condition_example}}", "human_examples": ["{{human_example}}"]}
+      ]
+    }
+  ]
+}
+
+【硬约束】
+{{coverage_rule}}3) SOP 中的引号话术、金额数字、#槽位#、例外条件必须原样保留在 speak_scripts 或 node_key_info；
+4) instruction=坐席动作；speak_scripts=对客户说的话；禁止在 instruction 写「若客户则去哪」；
+5) condition=Human/系统可观测信号，禁止「进入下一阶段/安全收尾/本分支处理完成」等黑盒；
+6) 每个 instruction 和每条 condition 均非空；instruction 须完整保留本节点原文固定话术，非话术动作说明为完整句、建议≤180字；journey_triggers 至少1条；每条 journey trigger 须提供2～4条完整、自然、互不重复的客户第一人称 trigger_examples，并提供5～8条更丰富的 description_examples（须覆盖 trigger_examples）；禁止流程描述或残句；
+7) 返回前逐节点核对 node_id 和 allowed_targets；任一节点或边目标未覆盖时先修正 JSON，不能只在说明中报告。
+7.1) required_edge_conditions 是本节点一次性完整反馈路由表；同一 target 的不同 condition 必须分别返回，禁止 OR 合并、禁止按 target 覆盖；
+7.2) 返回前核对每个节点 edge_conditions 数量与 required_edge_conditions 完全一致。
+
+8) 事实只能来自 SOP/业务描述/业务场景/澄清答案；禁止把“再次/仍/重复”等相对描述改写成“两次/三轮”等具体数量，禁止新增原文没有的数字、次数、时长、金额、电话或年龄。
+9) 【语义质量清单（替代独立辩论；拓扑仍锁定）】
+   - 流程：每条已有边 condition 必须是可观测客户/系统信号；禁止黑盒「进入下一阶段/安全收尾」。
+   - 体验：开场须说明来电身份与目的；instruction 只写本态坐席动作，不写客户分支叙事。
+   - 合规：仅执行输入材料明确给出的披露与限制规则；数字、时限、引号话术必须来自 SOP/澄清，禁止编造。
+   - 冲突：business_desc 与 SOP 场景不一致时，以 SOP 原文为准，不得改业务目标或增删节点。
+
+{{quality_feedback_block}}【业务描述】
+{{business_desc}}
+
+【业务场景】
+{{business_scenario}}
+
+【澄清答案】
+{{clarification_json}}
+
+【锁定拓扑】
+{{topo_json}}
+
+【SOP 原文】
+{{sop_text}}

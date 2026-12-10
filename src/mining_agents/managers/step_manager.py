@@ -2,6 +2,7 @@
 """步骤管理器 - 负责步骤调度与状态管理"""
 
 import asyncio
+import re
 from pathlib import Path
 from typing import Dict, Any, Optional, Callable, Awaitable
 from datetime import datetime
@@ -11,6 +12,200 @@ import traceback
 from ..utils.logger import logger
 from ..utils.file_utils import write_json, read_json, write_markdown, ensure_dir
 from ..utils.performance_tracker import get_performance_tracker
+from ..utils.pipeline_steps import (
+    is_step_enabled,
+    write_step4_skipped_outputs,
+    write_step5_skipped_outputs,
+    write_step6_skipped_outputs,
+)
+from ..utils.parlant_element_policy import generate_user_profiles_in_package_enabled
+from ..utils.api3_journey_delta import journey_graph_hash
+from ..pipeline.rework_planner import (
+    build_deterministic_step3_journey_delta,
+    build_step3_repair_request,
+)
+
+
+def _claim_rework_budget(
+    context: Dict[str, Any],
+    *,
+    step_num: int,
+    max_step_rounds: int,
+    defect_fingerprint: tuple[str, ...] = (),
+) -> Dict[str, Any]:
+    """Reserve one repair attempt only when the blocking set strictly improves."""
+
+    rework_counts = context.setdefault("rework_counts", {})
+    key = f"step{step_num}"
+    completed_attempts = int(rework_counts.get(key, 0) or 0)
+    step_round = completed_attempts + 1
+
+    raw_pipeline_limit = context.get("max_pipeline_rework_rounds")
+    pipeline_limit = (
+        max(0, int(raw_pipeline_limit))
+        if raw_pipeline_limit is not None
+        else None
+    )
+    pipeline_round = int(context.get("pipeline_rework_rounds", 0) or 0)
+    accepted = step_round <= max_step_rounds
+    exhausted_by = ""
+    defect_history = context.setdefault("rework_defect_history", {})
+    previous_fingerprint = tuple(defect_history.get(key) or ())
+    current_defects = set(defect_fingerprint)
+    previous_defects = set(previous_fingerprint)
+    # A same-size replacement is not progress: it closes one problem while
+    # creating another. Only a strict subset can justify another model repair.
+    defect_progress = not previous_defects or current_defects < previous_defects
+    if defect_fingerprint and previous_defects and not defect_progress:
+        accepted = False
+        exhausted_by = "no_progress"
+        ineffective = context.setdefault("ineffective_rework_attempts", {})
+        ineffective[key] = int(ineffective.get(key, 0) or 0) + 1
+    elif not accepted:
+        exhausted_by = "step"
+    elif pipeline_limit is not None and pipeline_round >= pipeline_limit:
+        accepted = False
+        exhausted_by = "pipeline"
+
+    # This evaluates the attempt that just finished, independently of whether
+    # another attempt can be scheduled under the remaining budget.
+    if previous_defects and defect_progress:
+        effective = context.setdefault("effective_rework_rounds", {})
+        effective[key] = int(effective.get(key, 0) or 0) + 1
+        if defect_fingerprint:
+            defect_history[key] = list(defect_fingerprint)
+
+    if accepted:
+        rework_counts[key] = step_round
+        pipeline_round += 1
+        context["pipeline_rework_rounds"] = pipeline_round
+        if defect_fingerprint and not previous_defects:
+            defect_history[key] = list(defect_fingerprint)
+    else:
+        context["rework_budget_exhausted"] = True
+        exhausted_steps = context.setdefault("rework_exhausted_steps", [])
+        if key not in exhausted_steps:
+            exhausted_steps.append(key)
+
+    return {
+        "accepted": accepted,
+        "exhausted_by": exhausted_by,
+        "step_round": step_round,
+        "step_limit": max_step_rounds,
+        "pipeline_round": pipeline_round,
+        "pipeline_limit": pipeline_limit,
+        "defect_progress": defect_progress,
+        "repair_attempt_count": int(rework_counts.get(key, 0) or 0),
+        "effective_rework_rounds": int(
+            (context.get("effective_rework_rounds") or {}).get(key, 0) or 0
+        ),
+        "ineffective_rework_attempts": int(
+            (context.get("ineffective_rework_attempts") or {}).get(key, 0) or 0
+        ),
+    }
+
+
+def _finalize_rework_outcome(
+    context: Dict[str, Any],
+    *,
+    step_num: int,
+    rework_required: bool,
+    defect_fingerprint: tuple[str, ...],
+) -> None:
+    """Record a pending repair as effective when its blocking set is closed."""
+
+    key = f"step{step_num}"
+    history = context.setdefault("rework_defect_history", {})
+    if key not in history or rework_required or defect_fingerprint:
+        return
+    effective = context.setdefault("effective_rework_rounds", {})
+    effective[key] = int(effective.get(key, 0) or 0) + 1
+    history.pop(key, None)
+
+
+def _rework_defect_fingerprint(metadata: Dict[str, Any]) -> tuple[str, ...]:
+    """为返工缺陷生成与展示文本无关的稳定指纹。"""
+
+    raw = (
+        metadata.get("journey_rework_defect_records")
+        or metadata.get("journey_rework_defects")
+        or []
+    )
+    if isinstance(raw, str):
+        raw = [raw]
+    keys = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, dict):
+            code = str(item.get("code") or item.get("category") or "").strip().upper()
+            source_id = str(
+                item.get("source_node_id")
+                or item.get("node_id")
+                or item.get("state_id")
+                or ""
+            ).strip()
+            target_id = str(
+                item.get("expected_target_id")
+                or item.get("target_node_id")
+                or item.get("to_state_id")
+                or ""
+            ).strip()
+            key = "|".join(
+                value for value in (code, source_id, target_id) if value
+            )
+            if not key:
+                key = str(
+                    item.get("issue_id") or item.get("message") or item
+                ).strip()
+        else:
+            text = str(item or "").strip()
+            codes = re.findall(r"\[([A-Z][A-Z0-9_]+)\]", text)
+            node_ids = re.findall(r"\bnode(?:_source_completion)?_\d+\b", text)
+            key = "|".join([*codes[:1], *sorted(set(node_ids))])
+            if not key:
+                key = re.sub(r"^[A-Za-z]:\\.*?\.(?:json|md):\s*", "", text)
+                key = re.sub(r"\s+", " ", key).strip()[:240]
+        if key:
+            keys.append(key)
+    return tuple(sorted(set(keys)))
+
+
+def _default_system_config() -> Dict[str, Any]:
+    return {
+        "max_parallel_agents": 4,
+        "start_step": 1,
+        "end_step": 9,
+        "force_rerun": False,
+        "continue_on_error": False,
+        "openai": {
+            "request_timeout_sec": 300,
+            "connection_retry_count": 4,
+            "connection_retry_delay_sec": 2.0,
+        },
+        "context_element_blueprint": {
+            "enabled": True,
+            "llm_enabled": False,
+            "llm_timeout_sec": 300,
+            "llm_attempts": 3,
+            "llm_retry_delay_sec": 2,
+            "guardrail_mode": "off",
+        },
+        "step8_assembly_gate": {
+            "enabled": True,
+            "rework_on_main_integration_only": True,
+            "max_integration_issues": 0,
+            "rework_restart_step": 5,
+            "max_rework_rounds": 1,
+        },
+        "step8_validation_gate": {
+            "enabled": True,
+            "rework_on_main_pipeline_only": True,
+            "rework_on_failed": True,
+            "rework_on_low_score": False,
+            "rework_trigger_categories": ["json_parse_errors", "missing_paths", "journey_schema_errors"],
+            "rework_restart_step": 3,
+            "max_rework_rounds": 1,
+        },
+    }
 
 
 class StepManager:
@@ -77,14 +272,9 @@ class StepManager:
             return config
         except Exception as e:
             self.logger.error(f"Failed to load config: {e}")
-            # 返回默认配置
-            return {
-                "max_parallel_agents": 4,
-                "start_step": 1,
-                "end_step": 5,
-                "force_rerun": False,
-                "continue_on_error": False,
-            }
+            self.logger.warning("Using built-in fallback system config; deployment should include system_config.yaml")
+            return _default_system_config()
+
     
     def get_step_output_dir(self, step_num: int) -> Path:
         """获取步骤输出目录"""
@@ -101,7 +291,7 @@ class StepManager:
             6: "step6_edge_cases",
             7: "step_extract_canned_obs",
             8: "step7_config_assembly",
-            9: "step8_validation",
+            9: "step9_translation",
         }
         
         # 获取目录名称，如果不存在则使用默认格式
@@ -261,10 +451,43 @@ class StepManager:
                 ensure_dir(self.output_base_dir / "message_archive" / f"step{step_num}")
             )
             context["config"] = self.config
-            
-            # 执行步骤
-            self.logger.info(f"Executing step {step_num}...")
-            result = await handler(context)
+
+            if not is_step_enabled(self.config, step_num):
+                self.logger.info(
+                    "Step %s disabled by pipeline_steps config; writing stub outputs",
+                    step_num,
+                )
+                if step_num == 4:
+                    if generate_user_profiles_in_package_enabled(self.config):
+                        result = write_step4_skipped_outputs(
+                            output_dir=step_output_dir,
+                            business_desc=str(context.get("business_desc") or ""),
+                        )
+                    else:
+                        result = {
+                            "skipped": True,
+                            "skip_reason": "pipeline_step_disabled",
+                            "output_files": [],
+                            "metadata": {
+                                "pipeline_step_disabled": True,
+                                "user_profiles_package_disabled": True,
+                            },
+                        }
+                elif step_num == 5:
+                    result = write_step5_skipped_outputs(output_dir=step_output_dir)
+                elif step_num == 6:
+                    result = write_step6_skipped_outputs(output_dir=step_output_dir)
+                else:
+                    result = {
+                        "skipped": True,
+                        "skip_reason": "pipeline_step_disabled",
+                        "output_files": [],
+                        "metadata": {"pipeline_step_disabled": True},
+                    }
+            else:
+                # 执行步骤
+                self.logger.info(f"Executing step {step_num}...")
+                result = await handler(context)
             
             # 保存步骤执行结果
             if result and isinstance(result, dict):
@@ -383,12 +606,26 @@ class StepManager:
 
                 # 质量门控返工（可选）：支持任意步骤通过 metadata 触发回跳返工
                 metadata = result.get("metadata", {}) or {}
-                if metadata.get("rework_required"):
+                defect_fingerprint = _rework_defect_fingerprint(metadata)
+                _finalize_rework_outcome(
+                    context,
+                    step_num=step_num,
+                    rework_required=bool(metadata.get("rework_required")),
+                    defect_fingerprint=defect_fingerprint,
+                )
+                if metadata.get("rework_required") and not metadata.get(
+                    "rework_executable", True
+                ):
+                    self.logger.warning(
+                        f"Step{step_num} rework not started because no defect has "
+                        "a complete executable repair contract; production gate remains blocked."
+                    )
+                elif metadata.get("rework_required"):
                     # 默认回跳策略：
                     # - Step5: 回到 Step3
                     # - Step8: 回到 Step5
-                    # - Step9: 回到 Step1
-                    default_restart_map = {5: 3, 8: 5, 9: 1}
+                    # Step9 is translation-only and never requests rework.
+                    default_restart_map = {5: 3, 8: 5}
                     restart_step = int(metadata.get("rework_restart_step", default_restart_map.get(step_num, 1)))
                     pipeline_entry = int(context.get("_pipeline_entry_step") or 1)
                     if restart_step < pipeline_entry:
@@ -397,24 +634,112 @@ class StepManager:
                             f"clamping to {pipeline_entry} to avoid re-running earlier pipeline stages."
                         )
                         restart_step = pipeline_entry
-                    rework_counts = context.setdefault("rework_counts", {})
-                    key = f"step{step_num}"
-                    current = int(rework_counts.get(key, 0)) + 1
-                    rework_counts[key] = current
                     max_rounds = int(metadata.get("max_rework_rounds", 2))
-                    if current <= max_rounds:
+                    budget = _claim_rework_budget(
+                        context,
+                        step_num=step_num,
+                        max_step_rounds=max_rounds,
+                        defect_fingerprint=defect_fingerprint,
+                    )
+                    if budget["accepted"]:
                         self.logger.warning(
-                            f"Step{step_num} requested rework (round {current}/{max_rounds}), restarting from step {restart_step}. "
+                            f"Step{step_num} requested rework "
+                            f"(step round {budget['step_round']}/{max_rounds}, "
+                            f"pipeline round {budget['pipeline_round']}/{budget['pipeline_limit'] or 'unlimited'}), "
+                            f"restarting from step {restart_step}. "
                             f"reason={metadata.get('rework_reason', '')}"
                         )
-                        # 强制重跑返工区间
+                        # Step3 receives an explicit repair contract. The legacy
+                        # force_rerun flag remains only as the execution adapter.
+                        if restart_step == 3:
+                            shadow = context.get("main_journey_shadow") or {}
+                            baseline = (
+                                shadow.get("main_journey_draft")
+                                if isinstance(shadow, dict)
+                                else {}
+                            ) or {}
+                            states = (
+                                baseline.get("sop_states")
+                                or baseline.get("states")
+                                or []
+                            )
+                            state_ids = [
+                                str(
+                                    state.get("state_id")
+                                    or state.get("node_id")
+                                    or state.get("id")
+                                    or ""
+                                )
+                                for state in states
+                                if isinstance(state, dict)
+                            ]
+                            state_adjacency = {
+                                str(
+                                    state.get("state_id")
+                                    or state.get("node_id")
+                                    or state.get("id")
+                                    or ""
+                                ): [
+                                    str(edge.get("target_state_id") or "")
+                                    for edge in (state.get("transitions") or [])
+                                    if isinstance(edge, dict)
+                                    and str(edge.get("target_state_id") or "")
+                                ]
+                                for state in states
+                                if isinstance(state, dict)
+                                and str(
+                                    state.get("state_id")
+                                    or state.get("node_id")
+                                    or state.get("id")
+                                    or ""
+                                )
+                            }
+                            repair_request = build_step3_repair_request(
+                                metadata,
+                                base_graph_hash=(
+                                    str(shadow.get("journey_graph_hash") or "")
+                                    if isinstance(shadow, dict)
+                                    else ""
+                                )
+                                or journey_graph_hash(baseline),
+                                repair_round=int(budget["pipeline_round"]),
+                                all_state_ids=state_ids,
+                                state_adjacency=state_adjacency,
+                            )
+                            context["step3_repair_request"] = repair_request
+                            deterministic_delta = build_deterministic_step3_journey_delta(
+                                repair_request,
+                                baseline,
+                            )
+                            if deterministic_delta is not None:
+                                context["step3_journey_delta"] = deterministic_delta
+                            else:
+                                context.pop("step3_journey_delta", None)
+                            context["repair_mode"] = True
+                            context["repair_invalidate_downstream"] = list(
+                                repair_request.get("invalidate_downstream") or []
+                            )
                         context["force_rerun"] = True
                         step_num = restart_step
                         continue
                     else:
-                        self.logger.warning(
-                            f"Step{step_num} rework rounds exceeded ({current}>{max_rounds}), continue without further rework."
-                        )
+                        if budget["exhausted_by"] == "no_progress":
+                            self.logger.warning(
+                                f"Step{step_num} rework stopped because the defect set did not change; "
+                                "continue with production gate blocked."
+                            )
+                        elif budget["exhausted_by"] == "pipeline":
+                            self.logger.warning(
+                                f"Step{step_num} rework suppressed: pipeline rework budget exhausted "
+                                f"({budget['pipeline_round']}>={budget['pipeline_limit']}); "
+                                "continue with production gate blocked."
+                            )
+                        else:
+                            self.logger.warning(
+                                f"Step{step_num} rework rounds exceeded "
+                                f"({budget['step_round']}>{max_rounds}), "
+                                "continue with production gate blocked."
+                            )
             
             if result is None and not self.config.get("continue_on_error", False):
                 self.logger.error(f"Step {step_num} failed, stopping execution")

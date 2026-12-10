@@ -1,0 +1,16 @@
+【业务描述】
+{business_desc}
+
+【业务场景】
+{business_scenario}
+
+【journey 规则种子（step3 语义路由产出，必须优先逐条落地为 guideline；target_node_id 提示归属节点，可合并语义相近种子，禁止丢弃）】
+{journey_rule_seeds_block}
+
+【主 Journey 节点清单】
+{journey_states_json}
+
+【全局 guideline 清单（禁止与这些规则重复或语义重合；凡属跨节点通用语义的规则归全局职责，此处不得生成）】
+{global_guidelines_json}
+
+请按实际业务必要性为该 Journey 生成 1-5 条 journey 级 guideline（sop_scoped_guidelines）。数量不是目标；没有充分依据的规则不要生成。仅输出 JSON。

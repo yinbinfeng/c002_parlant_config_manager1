@@ -7,7 +7,9 @@ import asyncio
 import sys
 import re
 from ..utils.logger import logger
+from ..utils.language_utils import get_primary_language, parse_supported_languages
 from ..utils.file_utils import write_json
+from ..utils.sop_document_parser import parse_sop_document
 from ..utils.clarification_answers_parser import (
     answers_document_to_flat_map,
     build_step2_clarification_answers_document,
@@ -17,42 +19,31 @@ from ..utils.clarification_answers_parser import (
 
 
 def _load_step1_main_sop_markdown(context: dict, output_dir: Path) -> str:
-    """读取 Step1 人工确认后的 main_sop.md，供 Step2 问题生成使用。"""
+    """读取 Step1 人工确认后的 main_sop.md，供 Step2 问题生成使用。
+
+    显式输入统一走 sop_document_parser（Procedure 文档 / Step1 markdown /
+    @ 分隔 / 自由文字 / 文件路径），解析失败再回退到目录候选。
+    """
     explicit_input = (context.get("step1_main_sop_file") or "").strip()
     if explicit_input:
-        # 兼容 FastAPI 传入 "句子1@句子2@句子3@" 格式，转换为标准 markdown
-        if "@" in explicit_input and "\n" not in explicit_input and "## " not in explicit_input:
-            parts = [p.strip() for p in explicit_input.split("@") if p and p.strip()]
-            if parts:
-                lines = ["# Step1 主SOP（由 @ 分隔文本转换）", ""]
-                for idx, text in enumerate(parts, start=1):
-                    lines.extend(
-                        [
-                            f"## {idx}. Node {idx}",
-                            f"- node_name: {text}",
-                            f"- node_id: `node_{idx:03d}`",
-                            "",
-                        ]
-                    )
-                logger.info("Step2 使用显式传入的 step1_main_sop_file（@ 分隔格式，已转换为 markdown）")
-                return "\n".join(lines).strip()
-        # 兼容 FastAPI 直接传 markdown 文本
-        if "\n" in explicit_input or "## " in explicit_input:
-            text = explicit_input.strip()
-            if text:
-                logger.info("Step2 使用显式传入的 step1_main_sop_file markdown 内容")
-                return text
-        # 兼容 CLI/FastAPI 传文件路径
-        try:
-            p = Path(explicit_input).resolve()
-            if p.exists():
-                text = p.read_text(encoding="utf-8").strip()
-                if text:
-                    logger.info(f"Step2 使用显式传入的 step1_main_sop_file 路径: {p}")
+        doc = parse_sop_document(explicit_input, title="# Step1 主SOP（API 注入文本解析）")
+        if doc.normalized_markdown:
+            context["sop_reference_text"] = doc.reference_text
+            # 保留旧行为：显式输入为文件路径时记录 main_sop_file
+            try:
+                p = Path(explicit_input).resolve()
+                if p.is_file():
                     context["main_sop_file"] = str(p)
-                    return text
-        except Exception:
-            pass
+            except Exception:
+                pass
+            logger.info(
+                "Step2 使用显式传入的 step1_main_sop_file（格式={}，节点数={}，参考文本={}字符）",
+                doc.source_format,
+                len(doc.nodes),
+                len(doc.reference_text),
+            )
+            return doc.normalized_markdown
+        logger.warning("Step2 显式 step1_main_sop_file 未能解析出 SOP 节点，回退到目录候选")
 
     candidates = []
     output_base = context.get("output_base_dir")
@@ -131,14 +122,23 @@ def _extract_main_sop_nodes_seed(main_sop_markdown: str) -> list[dict]:
     title = ""
     node_name = ""
     node_id = ""
+    node_key_info = ""
     for raw in (main_sop_markdown or "").splitlines():
         s = raw.strip()
         if s.startswith("## "):
             if node_id:
-                nodes.append({"title": title, "node_name": node_name, "node_id": node_id})
+                nodes.append(
+                    {
+                        "title": title,
+                        "node_name": node_name,
+                        "node_id": node_id,
+                        "node_key_info": node_key_info,
+                    }
+                )
             title = s[3:].strip()
             node_name = ""
             node_id = ""
+            node_key_info = ""
             continue
         if s.startswith("- node_name:"):
             node_name = s.split(":", 1)[1].strip()
@@ -146,8 +146,18 @@ def _extract_main_sop_nodes_seed(main_sop_markdown: str) -> list[dict]:
         if s.startswith("- node_id:"):
             node_id = s.split(":", 1)[1].strip().strip("`").strip()
             continue
+        if s.startswith("- node_key_info:"):
+            node_key_info = s.split(":", 1)[1].strip()
+            continue
     if node_id:
-        nodes.append({"title": title, "node_name": node_name, "node_id": node_id})
+        nodes.append(
+            {
+                "title": title,
+                "node_name": node_name,
+                "node_id": node_id,
+                "node_key_info": node_key_info,
+            }
+        )
     return [n for n in nodes if n.get("node_id")]
 
 
@@ -254,6 +264,64 @@ async def requirement_clarification_handler(context, orchestrator):
             logger.warning(f"Traceback: {traceback.format_exc()}")
 
     main_sop_markdown = _load_step1_main_sop_markdown(context, output_dir)
+    # 无层级格式 Procedure 才走 LLM 骨架；有编号/层级则保留确定性解析结果
+    explicit_sop = (context.get("step1_main_sop_file") or "").strip()
+    if explicit_sop and not mock_mode and agent is not None:
+        try:
+            from ..utils.sop_llm_skeleton import maybe_plan_flat_sop_markdown
+
+            planning_agent = agent
+            source_doc = parse_sop_document(explicit_sop)
+            from ..utils.sop_llm_skeleton import should_plan_sop_skeleton_via_llm
+
+            if source_doc.parse_mode == "inline_flow" or should_plan_sop_skeleton_via_llm(source_doc):
+                try:
+                    planning_agent = await orchestrator.initialize_agent(
+                        agent_type="GlobalRulesAgent",
+                        agent_name=(
+                            "InlineFlowTopologyPlanner"
+                            if source_doc.parse_mode == "inline_flow"
+                            else "SopSkeletonPlanner"
+                        ),
+                    )
+                    logger.info(
+                        "Step2 使用独立 SOP 规划 Agent: parse_mode=%s",
+                        source_doc.parse_mode,
+                    )
+                except Exception as planner_exc:
+                    planning_agent = None
+                    logger.warning(
+                        "Step2 SOP 规划 Agent 初始化失败，保留确定性来源单元: %s",
+                        planner_exc,
+                    )
+
+            planned_md, planned_doc, used_llm = await maybe_plan_flat_sop_markdown(
+                explicit_sop,
+                agent=planning_agent,
+                title="# Step1 主SOP（API 注入文本解析）",
+                business_desc=str(context.get("business_desc") or ""),
+                business_scenario=str(context.get("business_scenario") or ""),
+                context={"mock_mode": False},
+                mock_mode=False,
+            )
+            _plan_diag = (planned_doc.parse_diagnostics or {}) if planned_doc else {}
+            _topology_lock = bool(
+                _plan_diag.get("named_flat_lock")
+                or _plan_diag.get("flat_compiler_lock")
+                or _plan_diag.get("flat_source_lock")
+            )
+            if (used_llm or _topology_lock) and planned_md:
+                main_sop_markdown = planned_md
+                context["sop_reference_text"] = planned_doc.reference_text
+                context["sop_llm_skeleton_used"] = bool(used_llm)
+                logger.info(
+                    f"Step2 SOP 已完成结构规划：parse_mode={planned_doc.parse_mode} "
+                    f"nodes={len(planned_doc.nodes)} used_llm={used_llm} "
+                    f"topology_lock={_topology_lock}"
+                )
+        except Exception as e:
+            logger.warning(f"Step2 LLM SOP 骨架规划异常，使用确定性解析结果: {e}")
+
     if main_sop_markdown:
         nodes_seed = _extract_main_sop_nodes_seed(main_sop_markdown)
         context["main_sop_markdown"] = main_sop_markdown
@@ -265,6 +333,16 @@ async def requirement_clarification_handler(context, orchestrator):
         logger.warning("Step2 未找到可用的 Step1 main_sop.md，澄清问题将仅基于业务描述与研究结果")
 
     # 执行 Agent（将研究结果注入，便于基于 Deep Research 产出澄清问题）
+    raw_sup = context.get("context_supported_languages")
+    sup_raw_str = raw_sup.strip() if isinstance(raw_sup, str) else ""
+    sup_list_ctx = context.get("supported_languages")
+    supported_languages_eff: list[str]
+    if isinstance(sup_list_ctx, list) and sup_list_ctx:
+        supported_languages_eff = list(sup_list_ctx)
+    else:
+        supported_languages_eff = parse_supported_languages(sup_raw_str or "zh-CN")
+    primary_eff = context.get("primary_language") or get_primary_language(supported_languages_eff)
+
     result = await orchestrator.execute_agent(
         agent_name="RequirementAnalyst",
         task="分析需求并生成澄清问题，包含结构化需求规格说明",
@@ -278,7 +356,11 @@ async def requirement_clarification_handler(context, orchestrator):
             "research_results": research_results,
             "main_sop_markdown": main_sop_markdown,
             "main_sop_nodes_seed": context.get("main_sop_nodes_seed", []),
-        }
+            "sop_reference_text": context.get("sop_reference_text", ""),
+            "context_supported_languages": sup_raw_str if sup_raw_str else raw_sup if isinstance(raw_sup, str) else "",
+            "supported_languages": supported_languages_eff,
+            "primary_language": primary_eff,
+        },
     )
     
     # 保存结果到上下文，供后续步骤使用
@@ -352,13 +434,13 @@ async def requirement_clarification_handler(context, orchestrator):
             "",
             "## 关键场景（初版）",
             "",
-            "- 场景: 日本共荣保险营销挽留/续保挽留",
-            "- 触发: 客户表达退保/不续保意向",
-            "- 目标: 合规沟通 + 澄清原因 + 提供可选方案 + 尽量挽留",
+            "- 场景: （请基于业务描述补充具体业务场景）",
+            "- 触发: （请补充用户进入该场景的可观测触发条件）",
+            "- 目标: （请补充本场景需要达成的业务目标与完成标准）",
             "",
             "## 合规与约束",
             "",
-            "- 金融保险合规: （待补充具体条款/禁语/必须告知事项）",
+            "- 行业合规: （待补充具体条款/禁语/必须告知事项）",
             "- 隐私与数据: （待补充）",
             "",
             "## 待澄清问题（引用）",

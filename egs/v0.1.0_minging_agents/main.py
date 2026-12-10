@@ -39,15 +39,14 @@ def _early_stdio_line_buffering() -> None:
 _early_stdio_line_buffering()
 
 # Add project root to Python path
-project_root = Path(__file__).parent.parent.parent
+project_root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(project_root))
 
 from src.mining_agents.cli import main
 
 if __name__ == "__main__":
-    # 默认从指定 env 文件加载（如存在），实际加载逻辑在 src/mining_agents/cli.py 中统一处理
-    # env_file_path = r"E:\cursorworkspace\c002_parlant_config_manager1\.env"
-    env_file_path = r"E:\cursorworkspace\c002_parlant_config_manager1\.env"
+    # 默认从项目根目录的 .env 加载（如存在），实际加载逻辑在 src/mining_agents/cli.py 中统一处理
+    env_file_path = str(project_root / ".env")
     if "--env-file" not in sys.argv and os.path.exists(env_file_path):
         sys.argv.extend(["--env-file", env_file_path])
     main()

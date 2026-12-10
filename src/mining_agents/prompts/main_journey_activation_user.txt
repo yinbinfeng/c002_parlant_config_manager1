@@ -1,0 +1,27 @@
+## 业务（压缩，勿整段复制到 activation_condition）
+行业/场景：{business_desc}
+场景补充：{business_scenario}
+
+## 主路径步骤摘要
+{main_path_summary}
+
+## 主路径节点短语（须在 activation_condition 中语义体现，可同义改写）
+{sop_phrases_block}
+
+## 规则层草稿（仅作结构参考，请结合分析重写，勿原样粘贴）
+{rule_draft}
+
+## Deep Research 要点（优先参考真实用户意图与原话风格；不得引入主路径未出现的能力）
+{deep_research_snippet}
+
+## 澄清要点（若有）
+{clarification_snippet}
+
+## Journey 触发语义种子（规划层产出；activation_condition 的触发语义必须与种子一致——
+## 尤其注意会话发起方向：坐席外呼触达 vs 客户主动来电/咨询，禁止写反）
+{journey_triggers_block}
+
+## 输出语言
+{language_instruction}
+
+请先完成 reasoning 中的四步分析，再输出 activation_condition 与 trigger_examples。请输出 JSON。

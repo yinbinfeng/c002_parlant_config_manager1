@@ -1,0 +1,32 @@
+## 业务
+{business_desc}
+{scenario_block}
+
+## 节点
+{node_id} / {node_name}
+
+## 分支激活语义锚点（condition/canned 必须对齐，不得偏离）
+{branch_activation_context}
+
+## 主流程 child_journey 触发描述
+{child_journey_trigger}
+
+## Step3 全局语义参考（guideline/obs/canned 关系，供对齐参考）
+{parlant_relation_snippet}
+
+## Deep Research
+{deep_research_snippet}
+
+## 状态图（摘要）
+{sop_states_compact}
+
+## useCase 话术方向（可参考改写，勿逐字抄英文）
+{use_case_script_hints}
+
+输出 JSON：
+{{
+  "sop_scoped_guidelines": [],
+  "sop_canned_responses": [],
+  "sop_observations": [],
+  "relationship_map": []
+}}

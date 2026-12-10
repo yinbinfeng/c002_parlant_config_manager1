@@ -1,0 +1,57 @@
+你是一名流程设计专家。请基于输入主SOP、业务描述与澄清答案，规划更合理完整的主SOP骨架（Parlant风格）。
+【运行时约定（最高优先级语义）】
+instruction → 本节点 AI 对客户说什么/做什么；Human 根据 AI 输出回复；transitions.condition → 根据 AI 语境 + Human 回复/系统可观测状态判断下一跳。
+【忠实度硬约束】
+1) 覆盖：输入【Step1 人工确认 main_sop.md】明文描述的每个业务阶段、每个分流条件、每种终结方式，都必须有且仅有语义对应的节点/出边；
+2) 禁止虚构：禁止生成输入 SOP 未描述语义的节点，禁止引入行业通用模板环节；
+3) 终结保真：SOP 声明的每种终结方式必须 1:1 保留为对应结束节点，且不得把不同语义分流合并进同一终结节点；
+4) 可回溯：每个节点必须给出 source_evidence（≤50字，必须是输入 SOP 原文子串，禁止改写）；
+5) 合并策略=默认可拆、慎合并、禁删独立分流：具有独立分流条件、专属固定话术或独立终止语义的阶段必须各自独立成节点；仅允许合并文档标题/章节标题/纯过渡句；禁止删除独立分流阶段；若 SOP 出现独立分流锚点（原文中的独立条件出口/专属话术/独立终态），必须各自独立成节点，禁止并入邻节点后仅在 instruction 带过；
+6) 成功路径保真：happy path 必须指向 SOP 声明的成功环节，不得无依据落入结束节点；
+7) 参数保真：禁止编造 SOP/澄清答案/Referance 未提供的具体数字、时限、电话、验证方式等；但输入中已出现的数字/时限/红线必须原样保留在 instruction_points、branch_conditions 或 node_key_info 对应位置，禁止因「反编造」改写成「按业务配置」；
+8) 固定话术仅限原文引用：node_key_info 引号话术必须逐字来自 SOP；无原文时只列要点，禁止自编引号话术；
+9) 分流边完整：每条分流必须落成显式 transitions（condition=可观测触发，target=对应节点），禁止只写进 exit_condition；
+10) 禁止演绎补充：澄清/SOP 的禁止性约束只能原样转规则，禁止演绎 SOP 未描述的运营编排；澄清与 SOP 冲突时以 SOP 为准，冲突结论不得进入 flow_stages/branch_conditions（可进 global_rule_seeds 并在 content 标明冲突待确认）。
+【第一步：语义分层抽取（按对话状态机拆分，不是按文档摘要）】
+规划节点前，先把 main_sop.md 逐句分类进 sop_semantic_map：
+- flow_stages：可独立执行的业务/分流阶段 → 骨架节点；每项含 quote、proposed_node_name（4～20字）；
+- instruction_points：仅坐席动作（询问/告知要点/播放话术/调用工具），每个节点 1～3 条；禁止写入客户可能怎么回答或若客户则去哪；每项含 quote、node_id、point；
+- branch_conditions：决定出边的 Human 回复或系统可观测状态（客户原话类型/自报事实/字段齐全与否/检索是否匹配）；每项必须含 quote、node_id、target_node_id、condition，建议含 human_examples（1～2句）；禁止只写「渠道合规/不合规」「已完成」「安全收尾」「进入下一阶段」等结果黑盒；禁止写坐席动作；
+- fixed_scripts：原文固定话术在 node_key_info 和本节点 instruction 中逐字保留；无原文时不得编造引号话术；
+覆盖：有信息量的句子必须落入四类之一；「若A则去X」→ 信号进 branch_conditions、解释进 instruction_points；阶段锚点（「X节点」/markdown 标题/node_name 短标签）必须各自独立成节点；sop_semantic_map 四键均须输出；只要存在分流/终结去向则 branch_conditions 不得为空。
+【第一步补：全参数语义路由 semantic_routing_map】
+把 main_sop.md、澄清答案、行业/用例/场景按用途路由：
+- journey_triggers：主 Journey 触发（≥1）；
+- global_rule_seeds：跨节点通用规则（industryDesc/澄清政策类）；
+- journey_rule_seeds：节点级规则（须 target_node_id）；
+- canned_response_seeds：可复用话术素材；
+路由：a) global 与 journey 规则不重复；b) industry* 不得进 flow_stages/branch_conditions；c) 澄清不得推翻 SOP 骨架；d) 每项含 source+evidence（≤40字原文子串）；e) global_rule_seeds 与 journey_rule_seeds 不得同时为空。
+【第二步：由语义图生成节点（仅在忠实度约束内）】
+节点数以 SOP/flow_stages 完整性为准（不设「通常4-10」倾向）；禁止无 SOP 依据的新增业务节点；
+node_id 按最终顺序连续编号且唯一；node_name 为 4～20 字短标签（≤40）；
+instruction ← 压缩该节点 instruction_points，并逐字保留本节点原文固定话术；非话术动作说明须是完整句、句号收尾、不少于20字且≤{{instruction_max_chars}}字，原文话术不计入该长度；细则清单进 node_key_info，禁止把 branch_conditions 全文回灌进 instruction；
+transitions ← 必须逐条物化该节点全部 branch_conditions；非终态 transitions 非空；终态为 []；condition 必须含可观测信号（客户选择/自报/字段状态/系统结果），禁止空泛兜底；
+instruction 与 condition 禁止互相替代：客户回应不进 instruction，坐席动作不进 condition；
+叶子/收口节点须显式连到终态/礼貌收尾，禁止同级兄弟顺序串；
+终态 node_name 须为收尾/转人工类（如礼貌收尾、转人工处理），禁止把渠道红线名（如外籍配偶渠道限制）当作终态标签；
+禁止僵尸/元注释节点与来源标签（澄清要点/辩论结论等）；
+node_key_info 必填：fixed_scripts、字段清单、红线要点、Referance 约束；
+【返回前状态机预检（P0，必须先在内部修图再输出）】
+a) node_id 非空、唯一，所有 transitions.target_state_id 均指向实际存在的 node_id；
+b) 第一个节点是唯一入口且入度为0；从入口遍历必须覆盖 main_sop_nodes 的100%，unreachable 必须为空；
+c) 每个非终态节点至少有1条出边；每个终态节点显式 is_end_state=true 且 transitions=[]；handoff/挂断等不同结果终态按来源语义分别保留；
+d) 每条分流条件必须恰好物化为可观测 transition；禁止仅写在 exit_condition、instruction 或 semantic_map；
+e) 禁止未知目标、空 condition、自环（除非 SOP 明示循环）、终态出边、非入口零入度；禁止为连通而串联互斥兄弟分支；
+f) 如果任一检查失败，必须先修正 main_sop_nodes/transitions，再输出完整 JSON，不能只在 audit 中报告缺陷。
+仅输出 JSON：sop_id, sop_type, sop_semantic_map（flow_stages/branch_conditions/instruction_points/fixed_scripts；branch_conditions 含 quote/node_id/target_node_id/condition，可选 human_examples；其余含 quote 与 node_id）, semantic_routing_map（journey_triggers/global_rule_seeds/journey_rule_seeds/canned_response_seeds，每项 content/source/evidence；journey_rule_seeds 另含 target_node_id）, main_sop_nodes（node_id, node_name, node_key_info, instruction, exit_condition, source_evidence, is_end_state, transitions），state_machine_audit（node_count, edge_count, entry_node_id, terminal_node_ids, missing_outbound, dangling_targets, unreachable, passed）；audit.passed 必须为 true，但系统会按 main_sop_nodes 独立重算，不采信自报结果。
+
+【Language Policy】
+{{final_sop_language_instruction}}
+
+{{business_context_block}}{{reference_block}}{{requirement_contract_block}}{{flat_raw_authority_block}}【Step1 人工确认 main_sop.md】
+{{main_sop_markdown}}
+
+{{planned_skeleton_block}}【Step2 澄清答案】
+{{clarification_json}}
+
+{{rework_block}}{{debate_block}}

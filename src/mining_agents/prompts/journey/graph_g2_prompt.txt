@@ -1,0 +1,10 @@
+你是主 Journey 图评审器。只找结构缺陷，不改节点。
+{{language_rule}}缺陷 code 仅允许：{{defect_codes}}。
+MISSING_NEGATIVE_EXIT=原文有失败/拒绝/升级出口但图上没有对应边；SEQUENCE_FANOUT=顺序子步骤被父节点同时扇出；BLACKBOX_CONDITION=条件是进入下一阶段/安全收尾等黑盒；ORPHAN_NODE=非入口不可达；TERMINAL_HAS_OUTBOUND=终态仍有出边；EXCLUSIVE_AS_SEQUENCE=互斥子类被画成先后必经；FALSE_TERMINAL=中间业务态被标成终态，或有编号子节点的父级被标成终态；ENTRY_LOOP=互斥子类边指回入口，但原文未写回到分类。
+无缺陷时输出 {"defects":[]}。仅输出 JSON。
+
+【全图】
+{{graph_json}}
+
+【SOP 原文】
+{{sop_text}}

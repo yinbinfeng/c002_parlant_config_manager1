@@ -1,0 +1,16 @@
+【业务描述】
+{business_desc}
+
+【业务场景】
+{business_scenario}
+
+【主 SOP 节点摘要】
+{sop_digest}
+
+【澄清问答中的业务约束】
+{clarifications}
+
+{uncovered_seeds_block}【已有全局规则（禁止重复/语义重合）】
+{existing_json}
+
+请最多补充 {need_count} 条确有必要的全局规则；没有缺口时返回空数组。仅输出 JSON。

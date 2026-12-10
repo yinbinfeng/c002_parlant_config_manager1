@@ -6,6 +6,11 @@ from json_repair import repair_json
 from typing import Dict, Any, List
 from .base_agent import BaseAgent
 from ..utils.business_context import apply_business_placeholders, placeholder_business_scenario
+from ..utils.glossary_domain_guard import (
+    coerce_glossary_for_business,
+    deep_research_matches_business,
+    glossary_terms_match_business,
+)
 from ..utils.prefetched_research import ANTI_REACT_PLACEHOLDER_GUARD, truncate_research_text
 
 
@@ -113,9 +118,11 @@ class GlossaryAgent(BaseAgent):
         )
 
     async def _fallback_template_fill_glossary(self, task: str, context: Dict[str, Any]):
+        max_terms = int(context.get("step3_max_terms") or 8)
+        min_terms = min(6, max_terms) if max_terms > 0 else 6
         prompt = (
             "你需要按固定JSON模板填充字段并决定词条数量。\n"
-            "要求：terms 数量不少于 6 条；仅输出 JSON；内容必须与业务主题一致。\n"
+            f"要求：terms 数量 {min_terms}～{max_terms} 条（不得超过 {max_terms} 条）；仅输出 JSON；内容必须与业务主题一致。\n"
             f"任务: {task}\n业务描述: {context.get('business_desc','')}\n\n"
             "JSON模板:\n"
             "{\n"
@@ -210,25 +217,28 @@ class GlossaryAgent(BaseAgent):
         output_dir = Path(context.get("output_dir", "./output"))
         output_dir.mkdir(parents=True, exist_ok=True)
         
-        glossary_name = context.get("glossary_name", "insurance")
+        glossary_name = context.get("glossary_name", "master")
         glossary_file = output_dir / f"step3_glossary_{glossary_name}.json"
+        business_desc = str(context.get("business_desc") or "").strip()
+        industry = str(context.get("industry") or "").strip()
+        scene_hint = (industry or business_desc[:16] or "当前业务")
         
         mock_glossary = {
-            "agent_id": "insurance_retention_agent_001",
-            "remark": "保险挽留业务Agent专属术语表",
+            "agent_id": "mock_glossary_agent_001",
+            "remark": f"{scene_hint} Agent 术语表（MOCK中性模板）",
             "terms": [
                 {
                     "term_id": f"{glossary_name}_term_001",
-                    "name": "客户流失预警",
-                    "description": "通过数据分析识别可能流失的客户，提前预警",
-                    "synonyms": ["流失风险预警", "客户流失预测"],
+                    "name": scene_hint,
+                    "description": f"当前业务描述中的核心场景锚点：{scene_hint}",
+                    "synonyms": [],
                     "language": "zh-CN"
                 },
                 {
                     "term_id": f"{glossary_name}_term_002",
-                    "name": "挽留策略",
-                    "description": "针对可能流失客户制定的保留措施和方案",
-                    "synonyms": ["留存策略", "客户保留方案"],
+                    "name": "业务规则",
+                    "description": "当前业务中用于判断可办理条件、处理边界和后续动作的规则集合。",
+                    "synonyms": ["办理规则", "服务规则"],
                     "language": "zh-CN"
                 }
             ]
@@ -306,6 +316,27 @@ class GlossaryAgent(BaseAgent):
             for k, v in fmt_vars.items():
                 react_prompt = react_prompt.replace(f"{{{k}}}", str(v))
 
+        final_sop_language_instruction = str(context.get("final_sop_language_instruction") or "").strip()
+        primary_language = str(context.get("primary_language") or "zh-CN").strip()
+        if final_sop_language_instruction:
+            react_prompt = (
+                f"{react_prompt}\n\n## Final SOP Language Policy\n{final_sop_language_instruction}\n"
+            )
+        step3_max_terms = int(context.get("step3_max_terms") or 0)
+        max_terms_line = (
+            f"【数量上限】`terms` 最多 {step3_max_terms} 条，优先保留对产品、流程、合规最关键的词；禁止超过该上限。\n"
+            if step3_max_terms > 0
+            else ""
+        )
+        react_prompt = (
+            f"{react_prompt}\n\n"
+            f"{max_terms_line}"
+            "【术语语言硬性要求】每条 term 的 `name`、`description`、`synonyms` 必须使用对话主语言 "
+            f"{primary_language} 撰写；`language` 字段统一为 {primary_language}。"
+            "业务域涉及日本/海外市场时，用主语言向客户解释专业概念，勿直接输出日语词条名与同义词。"
+            "法规/品牌等不可避免的外文专名可写在 description 括号内作补充，但主名称仍用主语言。\n"
+        )
+
         dr_brief = self._build_deep_research_brief(task, context)
         react_guard = (
             "\n\n【执行流程约束（必须遵守）】\n"
@@ -318,20 +349,31 @@ class GlossaryAgent(BaseAgent):
         )
 
         prefetched_dr = (context.get("deep_research_results") or "").strip()
-        if prefetched_dr:
+        use_prefetched_dr = bool(prefetched_dr) and deep_research_matches_business(
+            prefetched_dr,
+            business_desc=str(business_desc or ""),
+            business_scenario=str(context.get("business_scenario") or ""),
+            industry=str(industry or ""),
+        )
+        if prefetched_dr and not use_prefetched_dr:
+            self.logger.warning(
+                "GlossaryAgent：预取 Deep Research 与当前业务域不一致，已忽略（禁止沿用保险/其他行业 DR）",
+            )
+        if use_prefetched_dr:
             dr_text = truncate_research_text(prefetched_dr)
             react_prompt = (
                 f"{react_prompt}\n\n"
-                f"## Deep Research 行业研究结果（Step2 已预取，禁止再调用 deep_research 工具）\n\n{dr_text}"
+                f"## Deep Research 行业研究结果（与本业务一致，禁止再调用 deep_research 工具）\n\n{dr_text}"
             )
             react_guard_pf = (
                 "\n\n【执行流程约束】\n"
                 "检索证据已在上方。**禁止调用 deep_research**。\n"
+                "术语必须严格对应当前 business_desc / business_scenario，禁止输出保险理赔、医保核保等无关词条。\n"
                 "请输出术语 JSON。\n"
                 + ANTI_REACT_PLACEHOLDER_GUARD
             )
             self.logger.info(
-                "GlossaryAgent：使用 Step2 预取 Deep Research（{} chars），直连 LLM，跳过 ReAct 工具调用",
+                "GlossaryAgent：使用已校验 Deep Research（{} chars），直连 LLM",
                 len(dr_text),
             )
             response = await self.call_llm(react_prompt + react_guard_pf, context)
@@ -374,9 +416,27 @@ class GlossaryAgent(BaseAgent):
             glossary_data = glossary_terms
         
         if glossary_data is not None:
-            self.logger.info(f"Successfully generated glossary data with ReAct")
-            return self._persist_glossary(
+            coerced = coerce_glossary_for_business(
                 glossary_data,
+                business_desc=str(business_desc or ""),
+                business_scenario=str(context.get("business_scenario") or ""),
+                industry=str(industry or ""),
+                use_case=str(context.get("use_case") or ""),
+                agent_id=str(context.get("agent_package_name") or "finance") + "_glossary_001",
+                language=str(context.get("primary_language") or "zh-CN"),
+            )
+            if not glossary_terms_match_business(
+                glossary_data,
+                business_desc=str(business_desc or ""),
+                business_scenario=str(context.get("business_scenario") or ""),
+                industry=str(industry or ""),
+            ):
+                self.logger.warning(
+                    "GlossaryAgent：生成术语与业务域不一致，已替换为领域模板术语表",
+                )
+            self.logger.info("Successfully generated glossary data with ReAct")
+            return self._persist_glossary(
+                coerced,
                 context,
                 output_dir_path,
                 "Glossary design completed successfully with ReAct",
@@ -384,9 +444,17 @@ class GlossaryAgent(BaseAgent):
 
         fb = await self._fallback_direct_llm_glossary(react_prompt, context)
         if fb is not None:
+            coerced = coerce_glossary_for_business(
+                fb,
+                business_desc=str(business_desc or ""),
+                business_scenario=str(context.get("business_scenario") or ""),
+                industry=str(industry or ""),
+                use_case=str(context.get("use_case") or ""),
+                language=str(context.get("primary_language") or "zh-CN"),
+            )
             self.logger.info("Glossary recovered via direct LLM fallback (no tools)")
             return self._persist_glossary(
-                fb,
+                coerced,
                 context,
                 output_dir_path,
                 "Glossary design completed successfully (direct LLM fallback)",
@@ -394,9 +462,17 @@ class GlossaryAgent(BaseAgent):
 
         templ = await self._fallback_template_fill_glossary(task, context)
         if templ is not None:
+            coerced = coerce_glossary_for_business(
+                templ,
+                business_desc=str(business_desc or ""),
+                business_scenario=str(context.get("business_scenario") or ""),
+                industry=str(industry or ""),
+                use_case=str(context.get("use_case") or ""),
+                language=str(context.get("primary_language") or "zh-CN"),
+            )
             self.logger.warning("GlossaryAgent template-fill fallback activated")
             return self._persist_glossary(
-                templ,
+                coerced,
                 context,
                 output_dir_path,
                 "Glossary design completed (template-fill fallback)",

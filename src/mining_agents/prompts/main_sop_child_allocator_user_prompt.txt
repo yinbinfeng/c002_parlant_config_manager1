@@ -1,0 +1,6 @@
+请基于以下输入为主SOP分配子旅程（branch/edge），并严格遵守系统约束。
+
+输入：
+{allocator_input_json}
+
+请仅返回 JSON。

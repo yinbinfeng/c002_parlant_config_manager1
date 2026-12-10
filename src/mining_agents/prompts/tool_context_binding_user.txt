@@ -1,0 +1,14 @@
+请为下列 tools 推断与主 journey / 全局 guideline 的挂载关系。
+
+【主 journey】{journey_name}
+【SOP states】
+{sop_states_json}
+
+【全局 guidelines】
+{guidelines_json}
+
+【待绑定 tools】
+{tools_json}
+
+输出 JSON（ID 必须来自上文）：
+{"bindings":[{"tool_id":"","tool_name":"","state_ids":[],"guideline_ids":[]}],"notes":[]}

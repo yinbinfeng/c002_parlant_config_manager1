@@ -1,0 +1,9 @@
+【业务场景】
+{business_desc}
+
+【主语言】{primary_language}
+
+【待抽取 variables】
+{variables_json}
+
+请为每条 variable 输出 values 枚举列表。

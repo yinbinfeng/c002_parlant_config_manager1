@@ -1,0 +1,68 @@
+## 业务
+{business_desc}
+{scenario_block}
+
+## 主节点
+- node_id: {node_id}
+- node_name: {node_name}
+- node_key_info: {node_key_info}
+- node_exit_condition: {node_exit_condition}
+
+## 上游主节点摘要（进入本分支前主流程已完成）
+{upstream_main_summary}
+
+## 节点级澄清（高优先级）
+{node_clarification}
+
+## Deep Research（结构化）
+{deep_research_snippet}
+
+## 蓝图
+{blueprint_snippet}
+
+## 核心用户意图（蓝图 B，子图步骤须与之对齐，勿扩展第三意图）
+core_user_intents: {core_user_intents}
+branch_complexity: {branch_complexity}
+
+## 主 journey 已定义的子 journey 激活条件（权威，子图须服务此条件）
+{main_journey_activation_condition}
+
+触发示例（主侧）：
+{main_journey_activation_examples}
+
+子流程 state/transition 必须覆盖：用户满足上述激活条件后的澄清、分流、处置与 return_to_parent。
+
+## 必须覆盖要求
+{hard_requirements}
+
+## 语言与篇幅（硬性）
+- primary_language: {primary_language}
+- {language_instruction}
+- states 数量须在 **{min_states}～{max_states}**；拓扑须满足 system 中的边/分叉/禁止自环要求。
+
+## 输出 JSON schema
+{{
+  "need_branch": true,
+  "reason": "需要分支的原因",
+  "sop_title": "主节点短名·激活主题短名（须源自下方激活条件，≤28字）",
+  "sop_description": "首句以「激活条件：…」复述权威激活条件，并说明本 branch 挂载主节点、内部处置边界与 return_to_parent",  "states": [
+    {{
+      "state_id": "branch_state_000",
+      "state_name": "分支接管",
+      "state_role": "entry",
+      "is_end_state": false,
+      "return_to_parent": false
+    }}
+  ],
+  "edges": [
+    {{
+      "from": "branch_state_000",
+      "to": "branch_state_001",
+      "edge_kind": "happy",
+      "condition_hint": "可判定的离开条件"
+    }}
+  ],
+  "fork_state_ids": ["branch_state_002"]
+}}
+
+若该节点无需二级分支，输出 {{"need_branch": false, "reason": "..."}}。

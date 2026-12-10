@@ -14,7 +14,6 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
-from functools import lru_cache
 import hashlib
 import json
 import re
@@ -23,50 +22,36 @@ import sys
 import os
 
 from json_repair import repair_json
-from openai import OpenAI
-
 from ..utils.file_utils import write_json, write_markdown
+from ..utils.language_utils import contains_cjk_text
 from ..utils.logger import logger
 from ..utils.clarification_answers_parser import load_clarification_answers_with_fallback
 import traceback
-
-_dotenv_loaded_for_translation = False
-
 
 def _project_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def _ensure_dotenv_for_llm_translation() -> None:
-    """与 API/CLI 一致：优先从项目根 .env 注入 OPENAI_* / QWEN_MODEL_NAME（方案 A）。"""
-    global _dotenv_loaded_for_translation
-    if _dotenv_loaded_for_translation:
-        return
-    try:
-        from dotenv import load_dotenv
-
-        env_path = _project_root() / ".env"
-        if env_path.exists():
-            load_dotenv(env_path)
-    except Exception:
-        pass
-    _dotenv_loaded_for_translation = True
-
-
 def _default_model_name_from_system_config() -> str:
-    """与 egs/.../system_config.yaml 的 openai.model_name 对齐，避免翻译链路默认成另一套模型名。"""
+    """Read the selected model from the system config."""
+    from ..utils.model_name_resolver import resolve_llm_model_name
+    from ..utils.llm_profile import resolve_active_llm_profile
+
     try:
         import yaml
 
         p = _project_root() / "egs" / "v0.1.0_minging_agents" / "config" / "system_config.yaml"
         if not p.exists():
-            return "Qwen/Qwen3.5-27B"
+            return resolve_llm_model_name(None)[0]
         with open(p, encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
+        profile = resolve_active_llm_profile(cfg)
+        if profile:
+            return profile['model_name']
         name = (cfg.get("openai") or {}).get("model_name")
-        return str(name).strip() if name else "Qwen/Qwen3.5-27B"
+        return resolve_llm_model_name(name)[0]
     except Exception:
-        return "Qwen/Qwen3.5-27B"
+        return resolve_llm_model_name(None)[0]
 
 
 def _derive_node_key_info_line(node: Dict[str, Any], *, max_len: int = 120) -> str:
@@ -82,16 +67,36 @@ def _derive_node_key_info_line(node: Dict[str, Any], *, max_len: int = 120) -> s
     return (node.get("node_name") or "").strip()
 
 
-def _translate_node_name_by_language(node_name: str, target_language: str, fallback: str = "") -> str:
-    """将 node_name 翻译为目标语言（用于 node_key_info，使用 LLM + prompt）。"""
-    text = (node_name or "").strip()
-    if not text:
-        return (fallback or "").strip()
+def _has_japanese_kana(text: str) -> bool:
+    return bool(re.search(r"[\u3040-\u30ff]", text or ""))
 
-    lang = (target_language or "zh-CN").strip().lower()
-    if lang.startswith("en"):
-        return text
-    return _translate_node_name_with_llm(text, target_language=target_language, fallback=fallback)
+
+def _has_hangul(text: str) -> bool:
+    return bool(re.search(r"[\uac00-\ud7af]", text or ""))
+
+
+def _needs_script_translation_for_english_target(text: str) -> bool:
+    """en-US 输出：源文含中日韩文则应译成英文；纯拉丁等可视为已是英文摘要。"""
+    if contains_cjk_text(text):
+        return True
+    if _has_japanese_kana(text):
+        return True
+    if _has_hangul(text):
+        return True
+    return False
+
+
+def _pick_semantic_line_for_key_info(raw_node: Dict[str, Any], node_name: str) -> str:
+    """API 用 node_key_info：优先完整语义句（模型生成的中文摘要），否则 instruction，最后才是短标题。"""
+    nk = str(raw_node.get("node_key_info") or "").strip()
+    if nk:
+        return nk
+    ins = str(raw_node.get("instruction") or "").strip()
+    if ins:
+        if len(ins) > 240:
+            return ins[:239].rstrip("，、；;,.") + "…"
+        return ins
+    return (node_name or "").strip()
 
 
 def _to_lang_instruction(target_language: str) -> str:
@@ -100,59 +105,123 @@ def _to_lang_instruction(target_language: str) -> str:
         return "简体中文"
     if lang.startswith("ja"):
         return "日本語"
-    return "English"
+    if lang.startswith("ko"):
+        return "韓国語（한국어）"
+    if lang.startswith("es"):
+        return "スペイン語（メキシコ） / español (México)"
+    if lang.startswith("en"):
+        return "英語（米国） / English (US)"
+    return target_language or "English (US)"
 
 
-@lru_cache(maxsize=512)
-def _translate_node_name_with_llm(node_name: str, target_language: str, fallback: str = "") -> str:
-    _ensure_dotenv_for_llm_translation()
-    text = (node_name or "").strip()
+def _translate_semantic_line_with_llm(
+    semantic_line: str,
+    target_language: str,
+    *,
+    node_title: str = "",
+    fallback: str = "",
+) -> str:
+    """将节点摘要句译为目标语言，保留业务场景与要点（仅翻译、不压缩成标题）。"""
+    from ..utils.model_name_resolver import ensure_dotenv_loaded
+
+    ensure_dotenv_loaded()
+    text = (semantic_line or "").strip()
     if not text:
         return (fallback or "").strip()
-    lang = (target_language or "zh-CN").strip().lower()
-    if lang.startswith("en"):
-        return text
 
     api_key = (os.getenv("OPENAI_API_KEY") or "").strip()
     base_url = (os.getenv("OPENAI_BASE_URL") or "").strip() or "https://api.openai.com/v1"
-    model_name = (os.getenv("QWEN_MODEL_NAME") or "").strip() or _default_model_name_from_system_config()
+    model_name = _default_model_name_from_system_config()
+    from ..utils.llm_profile import resolve_active_llm_profile
+    import yaml
+
+    config_path = _project_root() / "egs/v0.1.0_minging_agents/config/system_config.yaml"
+    profile = resolve_active_llm_profile(yaml.safe_load(config_path.read_text(encoding="utf-8")) or {})
+    if profile:
+        api_key = profile["api_key"]
+        base_url = profile["base_url"]
+        model_name = profile["model_name"]
     if not api_key:
         logger.warning("OPENAI_API_KEY not set; node_key_info translation falls back")
         return (fallback or text).strip()
 
     try:
-        client = OpenAI(api_key=api_key, base_url=base_url)
+        from ..utils.llm_api_compat import complete_chat_sync
+
         system_prompt = (
-            "你是一个流程节点短语翻译器。"
-            "只负责翻译，不做解释，不扩写。"
-            "必须输出严格 JSON：{\"translated\":\"...\"}。"
-            "不要输出 markdown、代码块或其他字段。"
+            "你是企业客服主流程（SOP）领域的翻译器。"
+            "输入是一条节点「关键信息摘要」句子，通常包含业务阶段、动作与场景要点。"
+            "输出必须：1) 完整保留原句的业务语义与场景信息，不得缩成两三个词或仅标题；"
+            "2) 只做忠实翻译与轻微句式理顺，不扩写虚构细节；"
+            "3) 输出严格 JSON：{\"translated\":\"...\"}；译文为单句，长度可与原句相当。"
+            "不要 markdown、代码块或其它字段。"
         )
         user_prompt = (
             f"target_language: {_to_lang_instruction(target_language)}\n"
-            f"node_name: {text}\n"
-            f"fallback: {(fallback or '').strip()}\n"
+            f"node_title_hint: {(node_title or '').strip()}\n"
+            f"source_line:\n{text}\n"
+            f"fallback_if_empty: {(fallback or '').strip()}\n"
             "要求:\n"
-            "1) 保持原意，术语准确。\n"
-            "2) 输出用于 SOP 节点关键信息（node_key_info）的短语。\n"
-            "3) 目标语言为简体中文时，尽量不要混杂英文（专有名词除外）。\n"
+            "1) translated 与 source 信息等价，不能丢掉场景、目的、约束等业务含义。\n"
+            "2) 目标为简体中文时尽量少夹英文（品牌/专有名词除外）；目标为英文时用自然美式商务用语。\n"
+            "3) 若 source 已是目标语言，可轻度润色但仍保留全部信息。\n"
         )
-        resp = client.chat.completions.create(
-            model=model_name,
+        content = complete_chat_sync(
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
+            model_name=model_name,
+            api_key=api_key,
+            base_url=base_url,
             temperature=0.0,
             response_format={"type": "json_object"},
+            wire_api=profile["wire_api"] if profile else "auto",
+            default_headers=profile["headers"] if profile else None,
+            store=profile["store"] if profile else None,
         )
-        content = (resp.choices[0].message.content or "").strip()
         data = json.loads(content) if content else {}
         translated = str(data.get("translated", "")).strip()
         return translated or (fallback or text).strip()
     except Exception as e:
-        logger.warning(f"node_name translation via LLM failed: {type(e).__name__}: {e}")
+        logger.warning(f"node_key_info semantic translation failed: {type(e).__name__}: {e}")
         return (fallback or text).strip()
+
+
+def _normalize_node_key_info_for_primary_language(
+    raw_node: Dict[str, Any],
+    *,
+    node_name: str,
+    primary_language: str,
+) -> str:
+    """按主语言输出接口级 node_key_info：以语义-rich 字段为源，避免 en-US 仅残留英文短标题。"""
+    semantic = _pick_semantic_line_for_key_info(raw_node, node_name)
+    if not semantic:
+        return ""
+
+    pl = str(primary_language or "zh-CN").strip().lower()
+    fb = semantic
+
+    if pl.startswith("zh"):
+        if contains_cjk_text(semantic):
+            return semantic
+        return _translate_semantic_line_with_llm(semantic, "zh-CN", node_title=node_name, fallback=fb)
+
+    if pl.startswith("en"):
+        if not _needs_script_translation_for_english_target(semantic) and re.search(r"[A-Za-z]", semantic):
+            return semantic
+        return _translate_semantic_line_with_llm(semantic, "en-US", node_title=node_name, fallback=fb)
+
+    if pl.startswith("ja"):
+        return _translate_semantic_line_with_llm(semantic, "ja-JP", node_title=node_name, fallback=fb)
+
+    if pl.startswith("ko"):
+        return _translate_semantic_line_with_llm(semantic, "ko-KR", node_title=node_name, fallback=fb)
+
+    if pl.startswith("es"):
+        return _translate_semantic_line_with_llm(semantic, "es-MX", node_title=node_name, fallback=fb)
+
+    return _translate_semantic_line_with_llm(semantic, primary_language, node_title=node_name, fallback=fb)
 
 
 def _normalize_main_sop_backbone_for_api(main_backbone: Dict[str, Any], primary_language: str = "zh-CN") -> Dict[str, Any]:
@@ -166,10 +235,10 @@ def _normalize_main_sop_backbone_for_api(main_backbone: Dict[str, Any], primary_
         node_name = str(raw.get("node_name", "")).strip()
         if not node_id or not node_name:
             continue
-        translated_key_info = _translate_node_name_by_language(
+        translated_key_info = _normalize_node_key_info_for_primary_language(
+            raw,
             node_name=node_name,
-            target_language=primary_language,
-            fallback=str(raw.get("node_key_info", "")).strip(),
+            primary_language=primary_language,
         )
         normalized_nodes.append(
             {
@@ -778,10 +847,10 @@ async def _generate_main_sop_via_fallback(
 
 def _should_mine_canned_responses(business_desc: str) -> bool:
     """是否需要在 Step2 挖掘全局 canned responses（可选）。"""
+    from ..utils.domain_lexicon import canned_mine_keywords
+
     text = (business_desc or "")
-    # 强监管/营销外呼/隐私场景通常需要预审批话术
-    keywords = ["合规", "隐私", "个人信息", "投诉", "退订", "拒绝", "外呼", "营销", "保险", "理赔", "金融", "披露"]
-    return any(k in text for k in keywords)
+    return any(k in text for k in canned_mine_keywords())
 
 
 def _derive_step2_research_labels(
@@ -789,38 +858,17 @@ def _derive_step2_research_labels(
     business_scenario_for_query: str,
 ) -> tuple[str, str]:
     """推导 Deep Research 的行业/场景标签，场景优先使用 business_scenario。"""
+    from ..utils.domain_lexicon import research_industry_patterns, research_scenario_patterns
+
     industry_keywords = []
-    industry_patterns = [
-        (r"保险|insurance", "保险"),
-        (r"银行|bank", "银行"),
-        (r"医疗|医疗|hospital|health", "医疗"),
-        (r"电商|电商|e-commerce|shopping", "电商"),
-        (r"教育|教育|education|school", "教育"),
-        (r"旅游|旅游|travel|hotel", "旅游"),
-        (r"金融|金融|finance|loan", "金融"),
-        (r"物流|物流|logistics|delivery", "物流"),
-        (r"汽车|car|auto", "汽车"),
-    ]
-    for pattern, keyword in industry_patterns:
+    for pattern, keyword in research_industry_patterns():
         if re.search(pattern, business_desc_for_query, re.IGNORECASE):
             industry_keywords.append(keyword)
 
     scenario_keywords = []
-    scenario_patterns = [
-        (r"外呼|outbound|电话营销", "外呼营销"),
-        (r"客服|customer service|客户服务", "客服"),
-        (r"投诉|complaint", "投诉处理"),
-        (r"挽留|retention|挽回", "挽留"),
-        (r"续保|renewal", "续保"),
-        (r"理赔|claim", "理赔"),
-        (r"预约|appointment|booking", "预约"),
-        (r"咨询|consultation|inquiry", "咨询"),
-        (r"贷款|loan", "贷款"),
-        (r"试驾|test drive", "试驾"),
-    ]
     # 场景优先：先看 business_scenario，再看 business_desc
     merged_for_scenario = " ".join([business_scenario_for_query, business_desc_for_query]).strip()
-    for pattern, keyword in scenario_patterns:
+    for pattern, keyword in research_scenario_patterns():
         if re.search(pattern, merged_for_scenario, re.IGNORECASE):
             scenario_keywords.append(keyword)
 

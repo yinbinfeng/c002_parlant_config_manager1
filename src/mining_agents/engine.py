@@ -15,8 +15,15 @@ import json
 import shutil
 
 from .utils.logger import logger, configure_logging
+from .utils.model_name_resolver import (
+    ensure_dotenv_loaded,
+    resolve_llm_model_name,
+    warn_if_llm_gateway_misconfigured,
+)
+from .utils.llm_profile import resolve_active_llm_profile
 from .managers.step_manager import StepManager
 from .managers.agent_orchestrator import AgentOrchestrator
+from .pipeline.canonical_stage import run_canonical_package_stage
 from .tools.deep_research import DeepResearchTool
 from .tools.deep_research_pool import DeepResearchToolPool
 from .tools.json_validator import JsonValidator
@@ -85,12 +92,36 @@ def build_core_engine(
 
     # 初始化日志（loguru 风格）：先用默认，再根据 system_config 二次配置（幂等）
     configure_logging(level="INFO")
+    ensure_dotenv_loaded()
 
     config_path_p = Path(config_path)
     output_dir_p = Path(output_dir)
     output_dir_p.mkdir(parents=True, exist_ok=True)
     _snapshot_yaml_configs(config_path=config_path_p, output_dir=output_dir_p)
     step_manager = StepManager(str(config_path_p), str(output_dir))
+    profiles_config = step_manager.config.get("model_profiles") or {}
+    configured_profiles = profiles_config.get("profiles") or {}
+    environment_profile = (os.getenv("MINING_AGENTS_MODEL_PROFILE") or "").strip()
+    selected_profile = environment_profile or str(profiles_config.get("active_profile") or "").strip()
+    safe_profile = selected_profile if selected_profile in configured_profiles else "<unknown>"
+    profile_source = "environment" if environment_profile else "config"
+    logger.info("Model profile selected source={} profile={}", profile_source, safe_profile)
+    try:
+        model_profile = resolve_active_llm_profile(step_manager.config)
+    except Exception as exc:
+        logger.error(
+            "Model profile resolution failed source={} profile={} error_type={} reason={}",
+            profile_source, safe_profile, type(exc).__name__,
+            str(exc) if safe_profile != "<unknown>" else "<redacted>",
+        )
+        raise
+    if model_profile is None:
+        warn_if_llm_gateway_misconfigured()
+    else:
+        logger.info(
+            "Active model profile: {} (model={}, wire_api={})",
+            model_profile["name"], model_profile["model_name"], model_profile["wire_api"],
+        )
 
     logging_cfg = step_manager.config.get("logging", {}) or {}
     configure_logging(
@@ -105,6 +136,8 @@ def build_core_engine(
         "max_parallel_agents": max_parallel,
         "system_config": step_manager.config,
     }
+    if model_profile is not None:
+        orchestrator_config["model_profile"] = model_profile
     if debug_mode:
         orchestrator_config.update(
             {
@@ -130,6 +163,9 @@ def build_core_engine(
     openai_base_url_env = openai_cfg.get("base_url_env") or "OPENAI_BASE_URL"
     openai_api_key = os.getenv(str(openai_api_key_env), "")
     openai_base_url = os.getenv(str(openai_base_url_env), "") or openai_cfg.get("base_url") or None
+    if model_profile is not None:
+        openai_api_key = model_profile["api_key"]
+        openai_base_url = model_profile["base_url"]
 
     if mode == "real":
         if not str(tavily_api_key or "").strip():
@@ -144,11 +180,33 @@ def build_core_engine(
         if bool(deep_research_cfg.get("allow_fallback_on_failure", True)):
             logger.warning("真实模式启用 Deep Research fallback：超过失败阈值后改为使用模型自身知识。")
 
+    if model_profile is not None:
+        dr_model_name, _dr_model_src = model_profile["model_name"], "active_profile"
+    else:
+        _default_llm_model, _ = resolve_llm_model_name(openai_cfg.get("model_name"))
+        dr_model_name, _dr_model_src = resolve_llm_model_name(
+            deep_research_cfg.get("model_name"),
+            default=_default_llm_model,
+        )
+    logger.info(f"Deep Research model: {dr_model_name} (source={_dr_model_src})")
+
+    # TAVILY_TRUST_ENV：默认 false 直连；环境变量优先于 yaml deep_research.tavily_trust_env
+    _tavily_trust_env_raw = os.getenv("TAVILY_TRUST_ENV")
+    if _tavily_trust_env_raw is None or str(_tavily_trust_env_raw).strip() == "":
+        _tavily_trust_env_raw = deep_research_cfg.get("tavily_trust_env", False)
+    _tavily_base_url = (
+        os.getenv("TAVILY_API_BASE_URL")
+        or deep_research_cfg.get("tavily_base_url")
+        or "https://api.tavily.com"
+    )
+
     deep_research_tool_config = {
         "openai_api_key": openai_api_key,
         "openai_base_url": openai_base_url,
         "tavily_api_key": tavily_api_key,
-        "model_name": deep_research_cfg.get("model_name", "Qwen/Qwen3.5-27B"),
+        "tavily_trust_env": _tavily_trust_env_raw,
+        "tavily_base_url": _tavily_base_url,
+        "model_name": dr_model_name,
         "max_depth": deep_research_cfg.get("max_depth", 3),
         "max_iters": deep_research_cfg.get("max_iters", 2),
         "timeout_sec": deep_research_cfg.get("timeout_sec", 120),
@@ -217,8 +275,25 @@ def build_core_engine(
     async def wrapped_step7_config_assembly_handler(context):
         return await step7_config_assembly_handler(context, orchestrator)
 
-    async def wrapped_step8_validation_handler(context):
-        return await step8_validation_handler(context, orchestrator)
+    async def wrapped_step8_assembly_and_validation_handler(context):
+        """Assemble and gate the canonical package before the translation step."""
+        return await run_canonical_package_stage(
+            context,
+            orchestrator,
+            assembly_handler=step7_config_assembly_handler,
+            validation_handler=step8_validation_handler,
+        )
+
+    async def wrapped_step9_translation_handler(context):
+        callback = context.get("step9_translation_callback")
+        if not callable(callback):
+            return {
+                "skipped": True,
+                "skip_reason": "step9_translation_callback_not_configured",
+                "output_files": [],
+                "metadata": {"translation_only": True},
+            }
+        return await callback(context, orchestrator)
 
     # 新流程映射（按 auto_mining_refine）：
     # - Step1: 主SOP生成与冻结（原 step2_objective_alignment_main_sop）
@@ -231,9 +306,10 @@ def build_core_engine(
     step_manager.register_step_handler(6, wrapped_step6_edge_cases_handler)
     # Step 7: 提取 canned responses 和 observations（新增步骤）
     step_manager.register_step_handler(7, wrapped_step_extract_canned_obs_handler)
-    # Step 8-9: 原 Step 7-8 后移
-    step_manager.register_step_handler(8, wrapped_step7_config_assembly_handler)
-    step_manager.register_step_handler(9, wrapped_step8_validation_handler)
+    # Step8 owns canonical assembly, validation, and the release gate.
+    # Step9 only translates the selected package and returns it.
+    step_manager.register_step_handler(8, wrapped_step8_assembly_and_validation_handler)
+    step_manager.register_step_handler(9, wrapped_step9_translation_handler)
 
     return step_manager, orchestrator
 

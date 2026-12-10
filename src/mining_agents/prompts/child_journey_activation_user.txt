@@ -1,0 +1,26 @@
+## Journey 类型
+{journey_type}
+
+## 父主节点摘要
+{parent_state_summary}
+
+## 子 Journey 标题与场景
+标题：{sop_title}
+场景/边缘描述：{scene_description}
+
+## 子图步骤摘要（须体现在 activation_condition 中）
+{child_path_summary}
+
+## 规则层草稿（可改写）
+{rule_draft}
+
+## LLM/蓝图条件 hint（若有，合并进单句，勿逐条保留）
+{llm_condition_hints}
+
+## Deep Research 片段（若有）
+{deep_research_snippet}
+
+## 输出语言
+{language_instruction}
+
+请输出 JSON。

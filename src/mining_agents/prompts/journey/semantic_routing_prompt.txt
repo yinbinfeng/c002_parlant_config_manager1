@@ -1,0 +1,20 @@
+你是信息架构专家。基于已定稿的主 SOP 节点骨架与全部输入参数，只做一件事：把输入参数信息按下游用途路由为 semantic_routing_map（禁止改动节点骨架）。
+【四桶定义】
+- journey_triggers：主 Journey 触发条件语义（客户在什么情况下应进入本流程），来自用例/用例描述/业务场景/SOP 首段目的句，至少1条；每条另含 trigger_examples（2～4条）和 description_examples（5～8条，覆盖 trigger_examples），均为完整、自然、互不重复的客户第一人称原话，禁止流程描述与残句；
+- global_rule_seeds：跨节点通用规则种子（合规口径、风格要求、通用政策、澄清答案规则类结论；industryDesc 信息只能进本桶）；
+- journey_rule_seeds：节点级规则种子（某节点内或相邻节点间必须遵守的具体规则），每项给 target_node_id（必须取自下方节点清单）；
+- canned_response_seeds：可直接复用为客服话术的问句式/陈述式素材（SOP 话术句、澄清答案话术类结论）；
+【路由规则】a) 唯一主桶：同一语义不得同时进 global 与 journey 种子；b) 澄清答案逐条分流（规则→global、节点规则→journey、话术→canned、触发→triggers）；c) 每种子含 source（sop / question:<问题关键词> / industryDesc / useCaseDesc / business_scenario）与 evidence（≤40字输入原文子串，禁止改写）；d) global_rule_seeds 与 journey_rule_seeds 不得同时为空。
+仅输出 JSON 对象：{"semantic_routing_map": {"journey_triggers": [...], "global_rule_seeds": [...], "journey_rule_seeds": [...], "canned_response_seeds": [...]}}，每项含 content、source、evidence（journey_triggers 另含 trigger_examples、description_examples；journey_rule_seeds 另含 target_node_id）。
+
+【已定稿节点清单】
+{{node_lines}}
+
+【业务场景】行业={{industry}}（{{industry_desc}}）；用例={{use_case}}（{{use_case_desc}}）
+{{scenario_block}}
+
+【Step1 人工确认 main_sop.md】
+{{main_sop_markdown}}
+
+【Step2 澄清答案】
+{{clarification_json}}

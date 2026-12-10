@@ -1,7 +1,30 @@
+import json
+
 from json_repair import repair_json
 from .base_agent import BaseAgent
 from ..utils.business_context import apply_business_placeholders, placeholder_business_scenario
 from ..utils.prefetched_research import ANTI_REACT_PLACEHOLDER_GUARD, truncate_research_text
+
+
+CANNED_RESPONSE_CONTENT_RULE = (
+    "\n\n【Canned Response 内容语义（必须遵守）】\n"
+    "1) agent_canned_responses[].content 必须是客户可直接听到/看到的完整话术模板，不是内部执行指令。\n"
+    "2) 严禁把 guideline.action 原样复制到 canned_response.content。\n"
+    "3) 如果 guideline.action 是暂停流程、转人工、记录状态、调用工具、触发策略、执行阻断或标记工单等内部动作，content 必须改写为对客户的解释、安抚、确认或下一步说明。\n"
+    "4) canned_response.content 禁止出现“立即暂停、转由坐席、标记工单、更新变量、调用工具、执行策略、触发流程、不得、必须”等内部指令式表达。\n"
+    "5) 参数保真（硬性）：content 中的具体日期（如2025年4月30日）、金额、折扣、时限、次数等数字参数，必须与 SOP 原文或澄清答案中的表述完全一致；"
+    "语料中没有具体值时，使用原文相对表述（如“本月底”“限时优惠”）或省略具体值，严禁自行编造任何日期/数字。\n"
+    "6) content 如需运行时模板参数，只能使用 {{lower_snake_case_english_id}}；禁止 {中文字段} 或单大括号。"
+    "这些 canned 参数必须进入 variables，但不占业务状态变量最多3条的额度。\n"
+)
+
+
+def _render_rules_prompt_template(template: str, values: dict) -> str:
+    """Replace known placeholders without interpreting JSON example braces."""
+    rendered = str(template or "")
+    for key, value in values.items():
+        rendered = rendered.replace("{" + str(key) + "}", str(value))
+    return rendered
 
 
 class GlobalRulesAgent(BaseAgent):
@@ -53,8 +76,9 @@ class GlobalRulesAgent(BaseAgent):
         """ReAct/工具链解析失败时，用同一业务 prompt 直连 LLM（无工具），产出仍应与输入一致。"""
         tighten = (
             "\n\n### 输出要求（兜底轮次）\n"
-            "仅输出一个 JSON 对象，包含业务相关的全局规则与 compatibility_report；"
+            "仅输出一个 JSON 对象，包含业务相关的 agent_guidelines、agent_observations、agent_canned_responses 与 compatibility_report；"
             "不要使用 Markdown 代码围栏，不要添加任何解释性文字。"
+            + CANNED_RESPONSE_CONTENT_RULE
             + ANTI_REACT_PLACEHOLDER_GUARD
         )
         self.logger.info("GlobalRulesAgent：尝试直连 LLM（无工具）兜底生成规则")
@@ -90,21 +114,37 @@ class GlobalRulesAgent(BaseAgent):
         bs = placeholder_business_scenario(context.get("business_scenario"))
         return (
             "请围绕该业务场景输出全局规则研究报告，覆盖：合规约束、禁止项、"
-            "用户异议/拒绝场景的规则设计、规则优先级与冲突消解。"
+            "跨 Journey 持续有效的用户异议边界、规则优先级与冲突消解。"
+            "不要把正常步骤、条件分支、等待结果、成功/失败出口或多步骤处理写成全局规则。"
             f" 业务描述={business_desc}；具体业务场景={bs}；核心目标={core_goal}；行业={industry}"
         )
 
     async def _fallback_template_fill_rules(self, task: str, context: dict) -> dict | None:
+        clarification_text = json.dumps(
+            context.get("clarification_answers_full") or context.get("clarification_answers") or {},
+            ensure_ascii=False,
+        )
         prompt = (
             "你需要按固定JSON模板填充字段并决定规则条数。\n"
-            "要求：agent_guidelines 数量 6-12 条；必须贴合业务主题；仅输出 JSON。\n"
-            f"任务: {task}\n业务描述: {context.get('business_desc','')}\n\n"
+            "要求：agent_guidelines 按必要性生成，可以为空且最多12条；必须贴合业务主题；"
+            "只保留跨 Journey 持续有效的约束。正常步骤、条件分支、等待结果、成功/失败出口、"
+            "多步骤操作和仅在单个 Journey 成立的行为不得进入 agent_guidelines；仅输出 JSON。\n"
+            f"任务: {task}\n"
+            f"行业: {context.get('industry','')}\n"
+            f"行业描述: {context.get('industry_desc','')}\n"
+            f"用例: {context.get('use_case','')}\n"
+            f"用例描述: {context.get('use_case_desc','')}\n"
+            f"业务描述: {context.get('business_desc','')}\n"
+            f"具体业务场景: {context.get('business_scenario','')}\n"
+            f"澄清问答: {clarification_text[:5000]}\n\n"
             "JSON模板:\n"
             "{\n"
             '  "agent_id": "xxx_agent_001",\n'
             '  "remark": "xxx",\n'
             '  "fallback_source": "template_fill_mode",\n'
             '  "agent_guidelines": [],\n'
+            '  "agent_observations": [],\n'
+            '  "agent_canned_responses": [],\n'
             '  "compatibility_report": {"status":"success","issues":[],"recommendations":[]}\n'
             "}\n"
         )
@@ -163,25 +203,29 @@ class GlobalRulesAgent(BaseAgent):
         core_goal = context.get("core_goal", business_desc[:200] if business_desc else "设计全局规则配置")
         industry = context.get("industry", "通用")
         
-        # 格式化 prompt（容错：模板可能包含 JSON 花括号示例）
-        class _SafeDict(dict):
-            def __missing__(self, key):
-                return ""
-
-        fmt_vars = _SafeDict(
+        # Only replace declared placeholders. str.format cannot safely process
+        # the literal JSON objects embedded in prompt examples.
+        fmt_vars = dict(
             task=task,
             business_desc=context.get("business_desc", ""),
             business_scenario=placeholder_business_scenario(context.get("business_scenario")),
+            industry_desc=context.get("industry_desc", ""),
+            use_case=context.get("use_case", ""),
+            use_case_desc=context.get("use_case_desc", ""),
             step1_structured_requirements=context.get('step1_structured_requirements', context.get("structured_requirements", {})),
             step3_guidelines=context.get('step3_guidelines', context.get("journey_files", [])),
             global_constraints=context.get('global_constraints', {}),
             core_goal=core_goal,
             industry=industry,
+            clarification_answers=json.dumps(
+                context.get("clarification_answers_full") or context.get("clarification_answers") or {},
+                ensure_ascii=False,
+            )[:6000],
         )
-        try:
-            react_prompt = react_prompt_template.format_map(fmt_vars)
-        except Exception:
-            react_prompt = self._get_default_rules_prompt(task, context)
+        react_prompt = _render_rules_prompt_template(react_prompt_template, fmt_vars)
+        final_sop_language_instruction = str(context.get("final_sop_language_instruction") or "").strip()
+        if final_sop_language_instruction:
+            react_prompt = f"{react_prompt}\n\n## Final SOP Language Policy\n{final_sop_language_instruction}\n"
 
         dr_brief = self._build_deep_research_brief(task, context)
         react_guard = (
@@ -191,6 +235,7 @@ class GlobalRulesAgent(BaseAgent):
             "3) 再基于研究证据输出 parlant 全局规则 JSON；\n"
             "4) 最终输出前可调用 json_validator 做结构校验；\n"
             "5) 最终回答必须是 JSON 本体，不要附带说明。\n"
+            + CANNED_RESPONSE_CONTENT_RULE
             + ANTI_REACT_PLACEHOLDER_GUARD
         )
 
@@ -204,7 +249,8 @@ class GlobalRulesAgent(BaseAgent):
             react_guard_pf = (
                 "\n\n【执行流程约束】\n"
                 "检索证据已在上方。**禁止调用 deep_research**。\n"
-                "请输出完整 JSON（须同时包含 agent_guidelines 与 agent_observations）。\n"
+                "请输出完整 JSON（须同时包含 agent_guidelines、agent_observations 与 agent_canned_responses）。\n"
+                + CANNED_RESPONSE_CONTENT_RULE
                 + ANTI_REACT_PLACEHOLDER_GUARD
             )
             self.logger.info(
@@ -214,7 +260,14 @@ class GlobalRulesAgent(BaseAgent):
             response = await self.call_llm(react_prompt + react_guard_pf, context)
         else:
             # 使用 ReActAgent 进行规则生成和验证（无预取时仍可走工具链）
-            response = await self.call_react_agent(react_prompt + react_guard, context)
+            try:
+                response = await self.call_react_agent(react_prompt + react_guard, context)
+            except Exception as e:
+                self.logger.warning(
+                    "GlobalRulesAgent ReAct 调用异常，将转直连LLM兜底: {}",
+                    e,
+                )
+                response = ""
 
         if self._react_response_is_invalid(response):
             self.logger.warning(
@@ -305,15 +358,62 @@ class GlobalRulesAgent(BaseAgent):
         ctx = context if isinstance(context, dict) else {}
         prefix = self._derive_agent_id_prefix(ctx)
         agent_id = f"{prefix}_agent"
+        business_desc = str(ctx.get("business_desc") or "")
+        business_scenario = str(ctx.get("business_scenario") or "")
+        scenario_hint = f"{business_desc} / {business_scenario}".strip(" /")
         inner = {
             "agent_id": agent_id,
+            "remark": f"{scenario_hint or '当前业务'} Agent 全局规则（最小兜底）",
             "agent_guidelines": [
                 {
                     "guideline_id": f"{prefix}_guideline_001",
                     "scope": "agent_global",
-                    "condition": "true",
-                    "action": "保持专业、合规的沟通，并遵循业务流程与隐私保护要求。",
+                    "condition": "会话开始且用户提出当前业务相关诉求",
+                    "action": "先确认用户当前要办理的业务类型与身份关系，再按当前业务流程推进，不得跳过必要核验或资格检查。",
+                    "priority": 2,
+                    "composition_mode": "FLUID",
+                    "dependencies": [f"{prefix}_obs_intent_confirm_001"],
+                    "bind_observation_ids": [f"{prefix}_obs_intent_confirm_001"],
+                    "bind_canned_response_ids": [f"{prefix}_cr_greet_001"],
+                },
+                {
+                    "guideline_id": f"{prefix}_guideline_002",
+                    "scope": "agent_global",
+                    "condition": "涉及身份核验、资格校验、结果回执或后续约束说明",
+                    "action": "必须基于已确认规则与系统结果说明业务限制、后续动作和异常处理路径，不得擅自承诺规则外结果。",
                     "priority": 1,
+                    "composition_mode": "FLUID",
+                    "dependencies": [f"{prefix}_obs_rule_sensitive_001"],
+                    "bind_observation_ids": [f"{prefix}_obs_rule_sensitive_001"],
+                    "bind_canned_response_ids": [f"{prefix}_cr_rule_sensitive_001"],
+                },
+            ],
+            "agent_observations": [
+                {
+                    "observation_id": f"{prefix}_obs_intent_confirm_001",
+                    "condition": "用户进入当前业务场景，并表达需要咨询、查询、办理、变更、确认进度或获得人工协助等与当前业务相关的诉求。",
+                    "remark": "用于触发业务入口确认与流程起点规则。",
+                    "bind_guideline_ids": [f"{prefix}_guideline_001"],
+                },
+                {
+                    "observation_id": f"{prefix}_obs_rule_sensitive_001",
+                    "condition": "用户要求继续办理，或涉及身份核验、资格校验、回执确认、费用后果、规则限制、后续处理等敏感业务节点。",
+                    "remark": "用于触发规则说明、系统结果解释与合规告知规则。",
+                    "bind_guideline_ids": [f"{prefix}_guideline_002"],
+                },
+            ],
+            "agent_canned_responses": [
+                {
+                    "canned_response_id": f"{prefix}_cr_greet_001",
+                    "content": "您好，我先帮您确认当前要办理的具体事项，并核对继续办理所需的基础信息。",
+                    "language": "zh-CN",
+                    "bind_guideline_ids": [f"{prefix}_guideline_001"],
+                },
+                {
+                    "canned_response_id": f"{prefix}_cr_rule_sensitive_001",
+                    "content": "我会根据当前业务规则和系统结果为您说明是否可以继续办理、需要满足什么条件，以及下一步该怎么处理。",
+                    "language": "zh-CN",
+                    "bind_guideline_ids": [f"{prefix}_guideline_002"],
                 },
             ],
             "compatibility_report": {

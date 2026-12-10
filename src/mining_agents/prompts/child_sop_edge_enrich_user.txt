@@ -1,0 +1,18 @@
+## 业务
+{business_desc}
+{scenario_block}
+
+## 主节点
+{node_id} / {node_name}
+
+## 边缘场景
+{scene_description}
+
+## 节点澄清
+{node_clarification}
+
+## Deep Research
+{deep_research_snippet}
+
+## 当前 instruction（可改写）
+{current_instruction}

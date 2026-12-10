@@ -1,0 +1,17 @@
+请重写以下 main SOP 为业务可读版。
+
+业务背景：
+- 行业与场景：以 business_desc / business_scenario 为准
+- 语言：{output_language}
+- 若语言为 English (en-US)：sop_title、sop_description、全部 state_name、instruction、exit_condition、transitions[].condition 均须为 en-US，不得残留 CJK 字符
+- 特殊约束：入口节点与终态节点（is_end_state=true）不要 edge；其他节点是否保留 edge 取决于输入 JSON 现有 child_journeys 与业务语义，不得凭空增加行业模板
+- 转移图连通性：除首节点外，每个已有 state 必须保留至少一条入边，不得让任何 state 变为不可达；重排转移时若绕过某 state，须为它补充业务合理的入边，或保持其原有入边不变
+
+业务描述：
+{business_desc}
+
+具体业务场景：
+{business_scenario}
+
+输入 JSON：
+{main_sop_json}

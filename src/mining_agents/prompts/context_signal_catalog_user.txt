@@ -1,0 +1,52 @@
+请基于以下输入，完成上下文门控分析并输出 JSON。
+
+{retry_block}
+
+## Scene Catalog
+{scene_catalog}
+
+## Opening 约束
+{opening_constraints}
+
+## branch_semantic_anchors
+{branch_anchors}
+
+语言: {language}
+
+【Language Policy】
+{language_instruction}
+
+industry: {industry}
+use_case: {use_case}
+business_desc: {business_desc}
+
+{scenario_block}
+
+【澄清问答】
+{clarification_answers}
+
+【DeepResearch 证据】
+{deep_research_text}
+
+仅输出 JSON：
+{
+  "scene_analysis": "本场景需要门控的核心对话状态摘要",
+  "agent_observations": [
+    {
+      "observation_id": "obs_ctx_xxx",
+      "condition": "宽口径可观测条件（用户/dialog 可直接判定）",
+      "context_filter_role": "门控说明：匹配时让哪些主题进入上下文；不匹配时保持沉默",
+      "gates_journey_nodes": ["node_002"],
+      "gates_guideline_topics": ["拒绝挽留"],
+      "evidence": "来自澄清/业务/DR 的依据（一句话）"
+    }
+  ],
+  "guideline_topics_required": [
+    {
+      "topic": "动作主题",
+      "depends_on_observation_ids": ["obs_ctx_xxx"],
+      "target_node_ids": ["node_001"],
+      "evidence": "业务依据"
+    }
+  ]
+}

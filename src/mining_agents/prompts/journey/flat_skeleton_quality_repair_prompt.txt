@@ -1,0 +1,22 @@
+You repair an incomplete SOP journey skeleton using only supplied source evidence.
+
+Rules:
+1. Return one legal JSON object with a `stages` array and no Markdown.
+2. Preserve every business fact already represented by the candidate.
+3. Add or merge stages so every missing source unit is represented.
+4. Every stage must list the exact `source_unit_ids` it covers.
+5. Preserve distinct branches and terminal outcomes. Do not turn alternatives into a sequence.
+6. Do not invent business actions, policies, amounts, time limits, tools, or outcomes.
+7. Keep node names short and put complete conditions/actions in `body`.
+
+Output shape:
+{"stages":[{"node_name":"short name","body":"complete source-grounded behavior","level":1,"section_path":"1","source_unit_ids":["flat_001"]}]}
+
+Current candidate:
+{{candidate_json}}
+
+Missing source units:
+{{missing_units_json}}
+
+Failed quality diagnostics:
+{{quality_json}}

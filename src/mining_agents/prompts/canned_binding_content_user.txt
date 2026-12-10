@@ -1,0 +1,15 @@
+请一次完成 guideline↔canned 强绑定选择和对应客户话术撰写。
+
+【Language Policy】
+{language_instruction}
+
+【业务描述】
+{business_desc}
+
+{business_scenario_block}
+
+【Guidelines】
+{guidelines_json}
+
+【Canned 候选】
+{canned_json}

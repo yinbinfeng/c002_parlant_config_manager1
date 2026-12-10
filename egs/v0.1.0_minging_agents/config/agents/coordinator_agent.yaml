@@ -1,4 +1,4 @@
-﻿# Coordinator Agent Configuration
+# Coordinator Agent Configuration
 # 负责整合各方意见并生成任务分解方案
 # yaml-language-server: $schema=https://json-schema.org/draft/2020-12/schema
 
@@ -80,7 +80,7 @@ system_prompt_template: |
   
   ### 1. Journey（用户旅程）
   - 定义：完整的业务流程和状态机
-  - 示例：预约挂号流程、预订机票流程、产品推荐流程
+  - 示例：业务咨询流程、办理引导流程、异常升级流程
   - 任务分解要点：识别核心业务流程，拆分为可独立执行的 Journey
   
   ### 2. Guideline（指导原则）
@@ -186,7 +186,7 @@ task_prompts:
 
     请基于以上信息，生成一个详细的任务分解方案，包含：
     1. 摘要（愿景和 MVP 重点）
-    2. 核心组件（Journey、Guideline、Tool、Glossary、Profile、Observation）
+    2. 核心组件（Journey、Guideline、Tool、Retrievers、Glossary、Profile、Observation）
     3. 实施阶段
     4. 风险与缓解措施
 
@@ -199,6 +199,7 @@ task_prompts:
     | Journey | 核心业务流程，每个流程独立为一个 Journey | high |
     | Guideline | 业务约束、合规要求、行为规范 | high |
     | Tool | 需要外部系统集成的场景 | medium |
+    | Retrievers | RAG检索增强生成器 | medium |
     | Glossary | 业务特有的专业术语 | medium |
     | Profile | 用户分群和差异化服务 | medium |
     | Observation | Guideline 的前置观测条件 | high |
@@ -222,15 +223,9 @@ task_prompts:
        - 识别可以并行执行的任务组
        - 标注关键路径任务
 
-    5. **组合覆盖要求（关键）**：
-       - 必须显式输出"用户人群 × 业务场景 × 边缘情况"组合矩阵（至少 12 个组合）
-       - 每个组合都要映射到至少 1 条可执行原子任务
-       - 高风险边缘情况（投诉、拒保、超时、合规冲突）优先级必须为 high
-
-    6. **SOP 数量限制（必须严格遵守）**：
-       - 一级主SOP（主干层）：最多 10 个
-       - 二级分支SOP（适配层）：最多 10 个
-       - 三级子弹SOP（补全层）：最多 30 个
+    5. **SOP 数量限制（必须严格遵守）**：
+       - 一级主SOP（主干层）：最多 5 个
+       - 二级分支SOP（适配层）：最多 3 个
        - 在任务分解时，必须确保生成的SOP数量不超过上述限制
 
     请以 JSON 格式返回，结构如下（禁止输出解释性段落）：
@@ -245,7 +240,7 @@ task_prompts:
         {
           "id": "组件ID",
           "name": "组件名称",
-          "type": "journey/guideline/tool/glossary/profile/observation",
+          "type": "journey/guideline/tool/glossary/profile/observation/Retrievers",
           "priority": "high或medium",
           "description": "组件描述",
           "sub_components": [
@@ -283,5 +278,15 @@ task_prompts:
       ]
     }
     </JSON_SCHEMA>
+
+  # 主SOP业务可读重写约束（供 Step7 重写器/提示词复用）
+  main_sop_business_readable_contract: |
+    你正在生成面向业务运营与一线坐席可读的主SOP文本，不是数据库条件表达式。
+    - instruction、exit_condition、transitions.condition 必须使用自然语言；
+    - 禁止输出 a=true、x IN(...)、IS NOT NULL、AND/OR 条件串；
+    - 不改变 state_id 与 transitions.target_state_id；
+    - 不得为确认材料中没有的节点新增 child_journeys 或 edge；
+    - 分支数量、方向与目标必须保持确认拓扑，不得按示例补造双流转；
+    - 合规边界只能来自已确认 SOP、问题答案或明确业务材料。
 
 output_schema: null

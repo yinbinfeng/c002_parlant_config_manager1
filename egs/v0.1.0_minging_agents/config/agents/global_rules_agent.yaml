@@ -1,4 +1,4 @@
-﻿# Global Rules Agent Configuration
+# Global Rules Agent Configuration
 # 负责全局规则检查与优化
 # yaml-language-server: $schema=https://json-schema.org/draft/2020-12/schema
 
@@ -11,7 +11,7 @@ model:
   react_max_rounds: 3
   use_react: true
   config:
-    model_name: qwen.qwen3-235b-a22b-2507-v1:0
+    model_name: QWEN_MODEL_NAME
     temperature: 0.7
   enable_thinking: false
 
@@ -26,7 +26,7 @@ system_prompt_template: |
   
   【核心职责】
   - 检查全局规则与各子流程规约的兼容性
-  - 确保全局规则的精简性和一致性
+  - 全局规则按业务必要性生成，最多 20 条且不设最低目标；同时保证任意两条规则不重复、不嵌套
   - 识别并解决规则冲突
   - 优化规则优先级
   
@@ -49,11 +49,11 @@ task_prompts:
 
   generate_rules: |
     【重要提示 - 业务导向原则】
-    本系统的核心原则：**所有输出必须严格基于用户传入的【业务描述】**。
+    本系统的核心原则：**所有输出必须严格基于用户传入的【业务描述】【具体业务场景】**。
     - 下文中的所有示例、模板、占位符仅用于展示字段结构和格式要求
-    - 实际内容必须根据【业务描述】中的具体业务场景、行业特点、产品类型、流程规范自行撰写
+    - 实际内容必须根据【业务描述】【具体业务场景】中的具体业务场景、行业特点、产品类型、流程规范自行撰写
     - **禁止照抄示例中的具体业务内容**，必须根据用户的实际业务需求生成配置
-    - 若【业务描述】与示例不一致，以【业务描述】为准
+    - 若【业务描述】【具体业务场景】与示例不一致，以【业务描述】【具体业务场景】为准
     
     【核心目标 - 必须遵守】
     {core_goal}
@@ -63,6 +63,15 @@ task_prompts:
 
     【具体业务场景（若已指定，全局规则须优先服务该场景）】
     {business_scenario}
+
+    【原始业务字段（高优先级）】
+    - industry: {industry}
+    - industryDesc: {industry_desc}
+    - useCase: {use_case}
+    - useCaseDesc: {use_case_desc}
+
+    【Step2 澄清问答（高优先级业务约束，必须优先沉淀为规则）】
+    {clarification_answers}
     
     【任务】
     请根据以下业务描述和需求，设计全局规则配置。
@@ -72,18 +81,23 @@ task_prompts:
        调用 deep_research 工具进行 1 次核心搜索（调试提速）：
        - 根据业务描述中的行业和场景，生成完整的描述性查询
        - 查询格式：请研究{行业}{场景}场景的合规要求和全局规则设计最佳实践
-       - 例如：如果业务是保险外呼营销，查询应为"请研究保险行业外呼营销场景的合规要求、监管规定和全局规则设计最佳实践"
+       - 查询示例结构："请研究{业务描述中的行业}{业务描述中的场景}的合规要求、监管规定和全局规则设计最佳实践"
        - 不要使用简单的关键词，要使用完整的描述性查询
     
     2. **主题约束检查清单**：
        - 所有规则必须与业务场景相关
-       - 必须包含客户隐私保护规则
+       - 仅当输入涉及客户数据、身份或敏感信息时生成隐私保护规则
        - 禁止出现非业务相关的通用规则
+       - 澄清问答中的完成标准、流程触发、阻断、资格校验、回执确认和后续步骤属于候选行为来源；如果它们推进单个业务流程，不得沉淀为全局 guideline。只有跨 Journey 持续有效的约束才进入全局规则
 
-    3. **数量控制（避免规则爆炸）**：
-       - agent_guidelines 建议 8-15 条
-       - 合并相似规则，避免同类 condition/action 重复
-       - 严禁为了“覆盖更多情况”而堆砌低价值规则
+    3. **数量边界与业务必要性**：
+       - **最多生成 20 条，不设最低目标**；覆盖完必要规则后立即停止，禁止为了数量补齐
+       - 每条规则必须能关联到 SOP、industryDesc、useCaseDesc、澄清答案中的明确场景，或该行业在此用例下不可缺少的合规控制；无法说明依据和缺失风险时不得生成
+       - 覆盖维度仅按实际输入取材，适用才生成：开场问候与自我介绍、身份核实原则、合规终止条件、停呼/禁语关键词处理、客户隐私保护、信息披露原则、同意/意向判定标准、模糊回应处理、拒绝分级与挽留频次上限、转人工升级条件、留言/回拨处理、称谓与话术规范、敏感话题回避、异常/沉默兜底、澄清问答沉淀的强业务约束
+       - 每条规则只覆盖一个独立场景；任意两条规则的 condition 不得语义等价或互为子集（不重复、不嵌套）
+       - 全局规则只写跨状态通用约束；绑定具体流程节点/状态的约束属于 journey guideline 的职责，不要在全局规则中输出
+       - 正常步骤、条件跳转、等待用户或系统结果、成功/失败出口、多步骤操作必须交给 Journey；不得用全局 guideline 补 Journey 缺口
+       - 严禁为了凑数堆砌低价值规则：宁可只输出 3 条必要规则，也不要生成泛化、可有可无或仅换一种说法的规则
     
     ## 结构化需求规格说明
     {step1_structured_requirements}
@@ -98,7 +112,7 @@ task_prompts:
     
     ### 1. Guideline 核心原则
     - **单一职责**：每条 Guideline 只解决一个特定场景问题
-    - **可执行性**：condition 必须是可判定的布尔表达式，action 必须是具体可执行的动作
+    - **可执行性**：condition 必须是可判定的布尔表达式，action 必须是具体可执行的动作，即在condition条件下要采取action动作
     - **无歧义性**：condition 描述必须清晰明确，避免模糊匹配导致误触发
     - **优先级分明**：通过 priority 字段控制规则执行顺序，避免冲突
     
@@ -111,10 +125,9 @@ task_prompts:
     | condition | string | 是 | 触发条件，使用自然语言描述，需清晰明确 |
     | action | string | 是 | 执行动作，描述 Agent 应采取的具体行为 |
     | priority | integer | 是 | 优先级，范围 1-15，数字越小优先级越高 |
-    | composition_mode | string | 是 | 组合模式：`FLUID`（灵活组合）或 `STRICT`（严格覆盖） |
+    | composition_mode | string | 是 | 组合模式：`FLUID`、`STRICT` 或 `COMPOSITED`；禁止 `OVERRIDE` |
     | bind_canned_response_ids | array | 否 | 绑定的模板话术 ID 列表 |
     | exclusions | array | 否 | 排除的规则 ID 列表，被排除的规则不会同时生效 |
-    | dependencies | array | 否 | 依赖的观测 ID 列表，必须先满足观测条件才触发 |
     
     ### 3. composition_mode 使用原则
     
@@ -123,10 +136,14 @@ task_prompts:
       - 示例：问候规则 + 业务引导规则
       - 注意：需确保多条规则内容不冲突
     
-    - **STRICT（严格覆盖）**：
-      - 适用场景：当前规则生效时，排除其他规则
+    - **STRICT（严格模式）**：
+      - 适用场景：必须严格遵循该规则，不允许偏离
       - 示例：转人工规则生效时，排除问候和安抚规则
       - 注意：必须配合 exclusions 字段使用
+
+    - **COMPOSITED（组合模式）**：
+      - 适用场景：以模板话术候选调整生成草稿的风格
+      - 注意：与 canned response 组合策略相关
     
     ### 4. exclusions（排除关系）使用原则
     
@@ -143,24 +160,8 @@ task_prompts:
       }
       ```
       含义：转人工规则生效时，问候和安抚规则不生效
-    
-    ### 5. dependencies（依赖关系）使用原则
-    
-    - **目的**：实现条件前置，确保规则触发的准确性
-    - **规则**：
-      - dependencies 引用的 observation_id 必须在 agent_observations.json 中定义
-      - 只有当观测条件满足时，规则才会触发
-      - 一个规则可以依赖多个观测（AND 关系）
-    - **示例**：
-      ```json
-      {
-        "guideline_id": "{业务前缀}_soothe_001",
-        "dependencies": ["{业务前缀}_obs_user_angry_001"]
-      }
-      ```
-      含义：只有当观测到用户愤怒时，安抚规则才触发
-    
-    ### 6. priority（优先级）使用原则
+
+    ### 5. priority（优先级）使用原则
     
     - **范围**：1-15，数字越小优先级越高
     - **建议分配**：
@@ -170,6 +171,34 @@ task_prompts:
       - 12-15：兜底规则（如默认回复）
     - **冲突处理**：当多条规则 condition 同时满足时，优先执行 priority 值小的规则
     
+    ### 6. Observation（上下文门控）与 Guideline 分层
+
+    - **observation 只检测、不行动**：condition 描述可从对话直接观测的宽口径场景状态
+    - **作用**：过滤上下文——未匹配时，相关 guideline 不应进入 agent 上下文，避免 attention dilution
+    - **guideline 依赖 observation**：通过 dependencies/bind_observation_ids 引用；guideline.condition 应比 observation **更窄**
+    - **禁止**为每条 guideline 创建 1:1 镜像 observation；多个 guideline 可共享同一 observation
+    - **禁止凑数**：仅当澄清问答/DeepResearch/业务场景明确需要时才增加 observation 或 guideline
+
+    ### 7. guideline 和 其他概念的关系
+
+    - ** 1：guideline 和 `tool` 的关系**
+      - guideline 的 action 经常是"调用某工具"
+      - guideline 决定何时调用
+      - tool 不决定业务策略，只负责执行
+
+    -** 2：guideline  和 `variable`**
+    - guideline 的 condition 经常读取 variable（如“customer_age 为空”）
+    - guideline 的 action 经常写入 variable（如“记录已采集年龄”）
+
+    - ** 3：guideline  和 `retriever`**
+    - guideline 经常触发知识检索
+    - retriever 取回事实，guideline 决定是否采纳和如何回复
+
+    - ** 4：guideline  和 `canned_response`**
+      - guideline 经常绑定固定口径
+      - guideline 决定何时要固定口径
+      - canned response 决定固定成哪句话
+
     ### 7. 规则设计最佳实践
     
     1. **避免规则爆炸**：
@@ -184,46 +213,46 @@ task_prompts:
        - 每条规则都要有对应的测试用例
        - 验证 condition 的边界情况
     
-    【Observation 生成要求】
-    除了生成全局 Guideline，还需要生成全局 Observation（观测条件)。
-    Observation 是只有 condition 没有 action 的 Guideline，用于建立规则之间的依赖关系。
-    
-    请同时输出 agent_observations 字段，格式如下：
+    【Canned Response / Relationship 生成要求】
+    除了生成全局 Guideline，还需要生成全局 Canned Response（标准话术）。
+    - Guideline 是带 action 的行为规则，只在 condition 满足时才执行action动作。
+    - Canned Response 是可复用标准话术，必须通过 bind_canned_response_ids 绑定到对应 Guideline。
+    - Canned Response 的 content 必须是客户可直接听到/看到的完整话术模板，不是内部执行指令。
+    - 严禁把 guideline.action 原样复制到 canned_response.content；如果 action 是“暂停流程、转人工、记录、调用工具、触发策略、执行阻断、标记工单”等内部动作，content 必须改写为对客户的解释、安抚、确认或下一步说明。
+    - canned_response.content 禁止出现“立即暂停、转由坐席、标记工单、更新变量、调用工具、执行策略、触发流程、不得、必须”等内部指令式表达；应使用“我理解您… / 我先为您说明… / 如果您愿意，我可以为您…”等客服口吻。
+    - **严禁**空泛兜底话术，如「好的，我会按合规流程为您处理」「我将为您处理」；每条 canned 必须点名本业务场景（续保、理赔、结清、资格核验等）且 ≥20 字。
+    - 三者必须从 Deep Research、业务描述、主 SOP、澄清问答中统筹生成，不允许为了凑字段生成canned response。
+    - Step2 澄清问答中的强约束先作为候选来源分类；推进单个 Journey 的身份核验、资格校验、结果回执、终止路径和异常处理不得直接成为 agent_guidelines。只有跨 Journey 持续有效且确需固定表达的规则才生成全局 guideline 与 canned 绑定。
+
+    请同时输出 agent_canned_responses 字段，格式如下：
     ```json
     {
       "agent_id": "{agent_name}_001",
-      "remark": "{业务} Agent 专属全局观测，作为规则依赖的前置条件",
-      "agent_observations": [
+      "remark": "{业务} Agent 专属全局标准话术，仅保留可跨 Journey 复用的高价值话术",
+      "agent_canned_responses": [
         {
-          "observation_id": "{业务前缀}_obs_user_angry_001",
-          "condition": "用户表达不满、愤怒、抱怨，使用负面情绪词汇（如投诉、没用、生气），在{业务}场景中表现出不耐烦",
-          "remark": "观测用户是否处于负面情绪状态，用于后续安抚规则的依赖"
-        },
-        {
-          "observation_id": "{业务前缀}_obs_user_requests_human_001",
-          "condition": "用户要求转人工、找客服、对自动回复不满意、要求真人对接,在{业务}场景中明确要求人工服务",
-          "remark": "观测用户是否有转人工需求，用于后续转人工规则的依赖"
-        },
-        {
-          "observation_id": "{业务前缀}_obs_user_intent_unclear_001",
-          "condition": "用户意图不清晰、需求模糊、无法确定具体目标,在{业务}场景中表达不明确",
-          "remark": "观测用户意图是否清晰,用于后续澄清规则的依赖"
-        },
-        {
-          "observation_id": "{业务前缀}_obs_user_refuse_001",
-          "condition": "用户明确拒绝、表示不需要、要求停止,在{业务}场景中表达拒绝意向",
-          "remark": "观测用户是否有拒绝意向,用于后续挽留或结束规则的依赖"
+          "canned_response_id": "{业务前缀}_cr_greet_001",
+          "content": "面向客户可直接复用的标准话术，必须贴合业务场景，不得包含内部动作说明，不得复制 guideline.action",
+          "language": "{supported_language}",
+          "bind_guideline_ids": ["{业务前缀}_greet_001"]
         }
       ]
     }
     ```
     
+    【全局关系要求】
+    - 每条保留的 agent_guideline 必须至少满足以下强关系之一：依赖绑定一个 agent_canned_response，或 有明确的高价值的业务场景。
+    - 若 guideline 的 action 需要固定合规表达，必须绑定 canned response。
+    - canned response 必须通过 bind_guideline_ids 反向指向使用它的 guideline。
+    - canned response.content 必须与绑定 guideline.action 语义配套但表达不同：action 写 agent 应做什么，content 写 agent 对客户说什么。
+    - 不允许输出孤儿 canned response。
+
     【输出格式 - 必须严格遵守】
-    请返回符合 Parlant 规范的 JSON 对象， 包含 agent_guidelines 和 agent_observations 两个字段：
+    请返回符合 Parlant 规范的 JSON 对象，包含 agent_guidelines、agent_canned_responses 三个字段：
     ```json
     {
       "agent_id": "{agent_name}_001",
-      "remark": "{业务} Agent 专属全局 Guideline 与 Observation，完整实现 Parlant 原生排除/依赖关系",
+      "remark": "{业务} Agent 专属全局 Guideline ，完整实现 Parlant 原生排除/依赖关系",
       "agent_guidelines": [
         {
           "guideline_id": "{业务前缀}_greet_001",
@@ -233,8 +262,7 @@ task_prompts:
           "priority": 3,
           "composition_mode": "FLUID",
           "bind_canned_response_ids": ["{业务前缀}_cr_greet_001"],
-          "exclusions": [],
-          "dependencies": []
+          "exclusions": []
         },
         {
           "guideline_id": "{业务前缀}_soothe_001",
@@ -244,8 +272,7 @@ task_prompts:
           "priority": 8,
           "composition_mode": "FLUID",
           "bind_canned_response_ids": ["{业务前缀}_cr_soothe_001"],
-          "exclusions": ["{业务前缀}_greet_001"],
-          "dependencies": ["{业务前缀}_obs_user_angry_001"]
+          "exclusions": ["{业务前缀}_greet_001"]
         },
         {
           "guideline_id": "{业务前缀}_transfer_human_001",
@@ -255,35 +282,27 @@ task_prompts:
           "priority": 10,
           "composition_mode": "STRICT",
           "bind_canned_response_ids": ["{业务前缀}_cr_transfer_human_001"],
-          "exclusions": ["{业务前缀}_greet_001", "{业务前缀}_soothe_001"],
-          "dependencies": ["{业务前缀}_obs_user_requests_human_001"]
-        }
-      ],
-      "agent_observations": [
-        {
-          "observation_id": "{业务前缀}_obs_user_angry_001",
-          "condition": "用户表达不满、愤怒、抱怨，使用负面情绪词汇（如投诉、没用、生气），在{业务}场景中表现出不耐烦",
-          "remark": "观测用户是否处于负面情绪状态,用于后续安抚规则的依赖"
-        },
-        {
-          "observation_id": "{业务前缀}_obs_user_requests_human_001",
-          "condition": "用户要求转人工、找客服、对自动回复不满意、要求真人对接,在{业务}场景中明确要求人工服务",
-          "remark": "观测用户是否有转人工需求,用于后续转人工规则的依赖"
-        },
-        {
-          "observation_id": "{业务前缀}_obs_user_intent_unclear_001",
-          "condition": "用户意图不清晰、需求模糊、无法确定具体目标,在{业务}场景中表达不明确",
-          "remark": "观测用户意图是否清晰,用于后续澄清规则的依赖"
-        },
-        {
-          "observation_id": "{业务前缀}_obs_user_refuse_001",
-          "condition": "用户明确拒绝、表示不需要、要求停止,在{业务}场景中表达拒绝意向",
-          "remark": "观测用户是否有拒绝意向,用于后续挽留或结束规则的依赖"
+          "exclusions": ["{业务前缀}_greet_001", "{业务前缀}_soothe_001"]
         }
       ]
     }
     ```
     
+    ### 8. 正反例
+    #### 正例
+    - `condition`：“进入开场阶段且已确认本人身份”
+    - `action`：“确认沟通许可，再进入需求确认”
+    - `guardrail`：“一旦出现购买信号，立即停止 AI 讲解并转人工”
+    #### 反例
+    - `action` 写成长篇 prompt，包含多轮问答和所有分支
+    - "action": 夹带 `journey_id`，`node_id`,如"暂停当前确认流程，温和询问信息变更原因，必要时回归node_002补充澄清，更新画像后重新进入确认",
+    - `condition` 存在复杂逻辑，如“用户复述画像时出现多处关键信息偏差（预算误差>30%、用途场景完全不同、家庭人数差异>2人）”
+    -  action和condition的内容，存在 `global guideline` 里夹带 `journey_id`，`node_id`，指代或者复杂逻辑描述
+    - 用 guideline 解释术语、粘贴知识库全文、抄整段网页材料
+    - `guardrail` 写成"可以考虑转人工"
+    - journey_local guideline 的 `action` 使用编号步骤（`1. xxx 2. xxx`）或箭头序列（`xxx→xxx`）描述流程操作
+
+
     【检查维度】
     1. **兼容性检查**：全局规则与各 Journey 的 Guideline 是否冲突
     2. **精简性检查**：移除冗余规则，合并相似规则
@@ -291,14 +310,12 @@ task_prompts:
     4. **循环依赖检查**：
        - exclusions 不能形成循环（A 排除 B，B 排除 A）
        - 确保规则优先级形成有向无环图（DAG）
-    5. **依赖有效性检查**：dependencies 中的 observation_id 必须存在
-    6. **composition_mode 有效性检查**：值必须为 `FLUID` 或 `STRICT`
+    5. **composition_mode 有效性检查**：值必须为 `FLUID`、`STRICT` 或 `COMPOSITED`；禁止 `OVERRIDE`
     
     【自检清单】
     - [ ] 所有规则是否围绕核心目标？
     - [ ] 是否使用了 Deep Research？
     - [ ] 规则之间是否存在冲突？
     - [ ] exclusions 是否避免了循环排除？
-    - [ ] dependencies 是否引用了有效的 observation_id？
     - [ ] composition_mode 是否正确设置？
     - [ ] priority 是否合理分配？

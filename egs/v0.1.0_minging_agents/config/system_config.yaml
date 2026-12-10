@@ -1,4 +1,4 @@
-﻿# prj/v0.1.0_minging_agents/config/system_config.yaml
+# prj/v0.1.0_minging_agents/config/system_config.yaml
 # Mining Agents v0.1.0 - Complete 8-Step Configuration
 
 # =============================================================================
@@ -14,16 +14,56 @@ concurrency:
   # Step3 内部并行：GlobalRulesAgent ‖ GlossaryAgent（默认关闭）
   enable_step3_globalrules_glossary_parallel: false
 
+# 术语表策略：全局 Step3 少量挖掘；所有 branch 子节点不生成专属术语
+glossary:
+  step3_max_terms: 8                  # Step3 全局 glossary_master 软上限（0=不裁剪）
+  branch_nodes:
+    generate_glossary: false          # false：Step5 不为各 branch 节点调 GlossaryGenerator / 不写分支术语
+  merge_step5_into_master: false      # Step7 合并 glossary 时仅保留 Step3 主库
+  emit_step5_per_node_files: false    # Step7 不复制 00_agent_base/glossary/step5_node_*.json
+
 # v2 并发参数
-max_parallel_step5_nodes: 2      # 节点任务组最大并发数（调试提速：串行避免429）
-max_parallel_edge_cases: 1       # Step6 边缘场景并发上限（调试提速：串行）
+max_parallel_step5_nodes: 2      # Step5：branch 节点并行（平衡档；API 稳定时可试 3）
+max_parallel_edge_cases: 2       # Step6：边缘节点并行（与 step6_edge_cases 同步，以下为准）
 max_edge_cases_per_node: 1       # Step6 每个节点最多保留边缘场景数（建议 1，范围 1~3）
+
+# Step6 平衡档：蓝图优先、少搜 Tavily、保留 enrich + 激活句 LLM
+step6_edge_cases:
+  max_parallel_edge_cases: 2
+  max_edge_cases_per_node: 1
+  prefer_blueprint_scenarios: true       # 蓝图已有 edge 条件时跳过 EdgeCaseGenerator LLM
+  skip_scenario_llm_when_no_blueprint_edge: true  # needs_edge=false 时不调场景 LLM
+  edge_deep_research_mode: reuse_step6_global  # 复用 Step6 全局 DR，不按节点再搜
+  edge_dr_max_snippet_chars: 1000
+  edge_enrich: true                      # 单态 instruction 润色（保留质量）
+
+# Step5 平衡档：pipeline 已产出局部元素时，不再二次 LLM 生成 guidelines
+step5_use_llm_local_guidelines: false
+
+# 管道步骤开关（false = 跳过该步，写空壳产物供后续 Step 组装）
+pipeline_steps:
+  step4_user_profiles:
+    enabled: false                 # 不需要用户画像：跳过 DR + UserProfileAgent（约省 1~1.5 分钟）
+  step5_branch_sop:
+    enabled: false                 # 跳过分支 SOP 生成（约省 3~4 分钟）
+  step6_edge_cases:
+    enabled: false                 # 跳过边缘场景生成（约省 2~3 分钟）
 
 # Step Control
 start_step: 1                 # Starting step (1-9)
 end_step: 9                   # Ending step (1-9)
 force_rerun: false            # Force rerun completed steps
 continue_on_error: false      # Continue on error
+
+# 合规门控（Step3/4/5/6 ComplianceCheckAgent）
+# 默认/推荐 warn_only：不中断流水线，写入 final_sop.complianceWarnings（弱包）
+# fail_closed 仅用于本地严格 CI，勿用于线上（会导致 question-confirm HTTP 500）
+# 环境变量 PARLANT_COMPLIANCE_GATE_MODE=warn_only 可覆盖（无需改 yaml）
+compliance_gate:
+  mode: warn_only
+  skip_llm_on_quality_path: true  # 接口3质量路径跳过 ComplianceCheckAgent LLM
+  branch_state_max_ceiling: 10   # 合规全局上限，避免 LLM 多 1～2 态导致 500
+  branch_state_count_slack: 1    # 在分档 max 上额外容忍 1 态（仍会被 pipeline 裁剪）
 
 # Human-in-the-Loop Configuration
 human_in_loop:
@@ -46,6 +86,32 @@ mcp_clients:
     # 仅允许配置“环境变量名”，禁止在此处写明文 Key
     api_key_env: TAVILY_API_KEY
 
+# Runtime model provider switch. MINING_AGENTS_MODEL_PROFILE overrides this default.
+# Local default: codex_router_6_sol; production: set MINING_AGENTS_MODEL_PROFILE=mantle.
+# Credentials stay outside YAML.
+model_profiles:
+  active_profile: codex_router_6_sol
+  profiles:
+    mantle:
+      model_name_env: QWEN_MODEL_NAME
+      base_url_env: OPENAI_BASE_URL
+      api_key_env: OPENAI_API_KEY
+      wire_api: auto
+      auth_mode: apikey
+    codex_router_6_sol:
+      model_name: gpt-6-sol
+      base_url: https://router.salessavvy.ai
+      api_key_env: CODEX_ROUTER_API_KEY
+      api_key_json_file: ~/.codex/auth.json
+      api_key_json_field: OPENAI_API_KEY
+      wire_api: responses
+      auth_mode: apikey
+      store: false
+      timeout_sec: 360
+      http_headers:
+        originator: parlant-config-manager
+        User-Agent: parlant-config-manager/1.0
+
 # OpenAI Configuration
 openai:
   enabled: true  # Enable OpenAI API usage
@@ -54,20 +120,29 @@ openai:
   # 可选：兼容 OpenAI API 的网关地址（同样建议走环境变量）
   base_url_env: OPENAI_BASE_URL
   # 模型名称配置 Qwen/Qwen3-235B-A22B-Instruct-2507:DashScope
-  model_name: qwen.qwen3-235b-a22b-2507-v1:0  # 主模型名称
+  # 占位符 QWEN_MODEL_NAME：运行时由 .env 的 QWEN_MODEL_NAME 解析（见 model_name_resolver.py）
+  model_name: QWEN_MODEL_NAME
   enable_thinking: false              # 模型思考模式（关闭）
-  request_timeout_sec: 180            # 通用 Agent 大模型请求超时（秒）
+  request_timeout_sec: 360            # 通用 Agent 大模型请求超时（秒）
+  connection_retry_count: 4           # 连接类错误重试次数（APIConnectionError 等）
+  connection_retry_delay_sec: 2.0     # 重试基础间隔（秒，指数退避）
   # Embedding 模型配置
   embedding_model: Qwen/Qwen3-Embedding-8B  # Embedding 模型名称
+
+# 接口3的 GPT Responses 推理强度。仅在 question-confirm 流水线中注入 Agent。
+# 可选值：none、low、medium、high、xhigh；使用 Qwen 时仍由 enable_thinking 控制。
+api3_model:
+  reasoning_effort: high
+
 
 # Deep Research Tool Configuration
 deep_research:
   enabled: true                    # 是否启用 Deep Research 功能
-  model_name: qwen.qwen3-235b-a22b-2507-v1:0   # Deep Research 专用模型名称 Qwen/Qwen3.5-27B
+  model_name: QWEN_MODEL_NAME   # 与 openai.model_name 相同占位符，统一走环境变量
   enable_thinking: false           # Deep Research 模型思考模式（关闭）
   pool_size: 1                     # Deep Research 实例池大小（>1 开启并发分发）
   step1_query_count: 1             # Step1 查询条数（默认 1；可按需增大到 2/3）
-  max_depth: 2                     # 最大搜索深度（调试提速：低深度）
+  max_depth: 1                     # 最大搜索深度（调试提速：低深度）
   max_iters: 1                     # 最大迭代次数（调试提速：单轮）
   timeout_sec: 120                 # 单次 Deep Research 超时（秒）
   client_timeout_sec: 120          # 底层 LLM 客户端请求超时（秒）
@@ -92,6 +167,22 @@ debate:
   max_rounds: 1                    # 辩论最大轮数（默认1轮，可根据需要调整）
   max_iters_per_agent: 3           # 每个Agent每轮最大迭代次数
 
+# Step3 主SOP辩论：只在能被后续生成强制消费时才调用 LLM
+# - inline_flow / hierarchy / named_flat：拓扑已锁，独立辩论关闭，质量清单并入 enrich
+# - 无命名节点的纯散文 flat：单次多角色补丁（1 次 LLM），强制注入骨架生成
+step3_sop_debate:
+  enabled: true
+  mode: by_sop_type            # by_sop_type | off | single_pass | legacy_four
+  inline_flow: "off"
+  hierarchy: "off"
+  named_flat: "off"
+  flat: single_pass
+  consume: enforce             # enforce=补丁必须写入 Flat 生成 prompt；skip=只归档
+
+# Step3 关系映射（LLM：guideline↔node/observation/canned，一对一 + 强阈值）
+step3_relation:
+  llm_timeout_sec: 240              # 关系映射单次 LLM 超时（秒），避免接口长时间无响应
+
 # Prompts Configuration
 prompts:
   templates_dir: "prompts"  # Directory for prompt templates (relative to config directory)
@@ -115,22 +206,317 @@ step8_quality_gate:
   rework_restart_step: 5          # 返工从哪一步重跑（建议 5 或 3，按团队口径选择）
   max_rework_rounds: 1            # Step8 返工最多轮数（避免无限回路）
 
-# Step8 组装门控（可选：默认开启）
-# - 对应 step7_config_assembly.py（流程中的 Step8）
-# - 按 integration_issues 数量决定是否回跳返工
+# question-confirm API：Step8 完成中文标准包组装和门禁，Step9 仅翻译并返回
+question_confirm_api:
+
+# Step8 组装门控：先按源证据修图；仍不联通时允许受限模型推理补边，
+# 最后执行确定性最小补边和 100% 可达硬校验。
 step8_assembly_gate:
-  enabled: true                   # 启用后，当整合问题数超阈值触发返工
-  max_integration_issues: 0       # 允许的整合问题上限（调试可放宽）
-  rework_restart_step: 5          # 返工起点（建议回到 Step5）
-  max_rework_rounds: 1            # 最大返工轮数
+  enabled: true
+  rework_on_main_integration_only: true
+  max_integration_issues: 0
+  rework_restart_step: 3
+  max_rework_rounds: 2
+
+# Step8 最终校验返工门控。Step9 仅翻译并返回，不执行校验或返工。
+# - validationPassed：由全部中文标准包主流程校验项决定
+# - 返工：仅 rework_trigger_categories 中的类别触发，避免「仅 CJK/软配额」也重跑 Step3–9
+# - rework_trigger_categories: strict | all 恢复旧行为（任一主流程失败即返工）
+step8_validation_gate:
+  enabled: true
+  rework_on_main_pipeline_only: true
+  rework_on_failed: true           # 按缺陷归属定向回到 Step3/7/8
+  rework_on_low_score: false
+  rework_trigger_threshold: 80
+  rework_trigger_categories:
+    - json_parse_errors
+    - missing_paths
+    - journey_schema_errors
+    - state_machine_issues
+    - conflict_issues
+    - source_contract_issues
+  rework_restart_step: 3
+  max_rework_rounds: 2
+
+# 主 SOP 来源契约门控（接口3 P0）：只对有原文证据的确定性问题硬阻断。
+# observe：仅写入 source_contract_advisories；enforce：blocker 进入 validationPassed。
+source_contract_gate:
+  enabled: true
+  mode: enforce
+  parallel_extract_for_flat: true  # 与 Flat skeleton 并行抽取，避免串行增加墙钟时间
+
+# 自动修图不得只凭相似度静默补业务边；无来源证据的建议仅写审计。
+main_sop_repair_policy:
+  mode: evidence_only            # suggest_only | evidence_only | legacy
+  write_audit: true
+
+# 子流程 sop_states 图质量（Step5：转移编译 + 图校验；平衡档见下）
+# 完整分阶段 pipeline：docs/plans/2026-05-18-child-sop-llm-deep-research-generation-plan.md
+# 子 journey 生成：当前以 pipeline_steps.step5/6.enabled=false 为准整步跳过。
+# 此处 enabled=false 表示功能层也关闭；若重开 Step5/6，需同时把本段改回 true。
+child_sop_generation:
+  enabled: false
+  deep_research:
+    enabled: true
+    mode: reuse_step5_global        # 平衡档：复用 Step5 全局 DR，不按节点再搜 Tavily
+    max_snippet_chars: 1200
+  transition_compiler:
+    enabled: true
+    keep_legacy_condition: true
+  graph_validator:
+    enabled: true
+    require_fork: true
+    auto_fork: true
+    semantic_fail_closed: false   # 图结构 OK 时，语义锚点未命中不整包 fallback
+  pipeline:
+    enabled: true                 # 分阶段 skeleton/states LLM；失败自动回退 legacy
+    min_states: 5
+    max_states: 7                 # 平衡档：略减状态数，缩短 states LLM
+    max_states_llm_retries: 0     # 平衡档：不一致时对齐骨架，少一轮重试
+    max_intent_forks: 1           # B：complexity=low 时不强制 fork
+    branch_state_roles_max: 4
+    state_caps_by_complexity:
+      low:      { min_states: 3, max_states: 5 }
+      standard: { min_states: 4, max_states: 6 }
+    # 子流程 instruction 对齐 Parlant chat_state：短动作句，细则进 description/guidelines
+    branch_instruction_policy:
+      enabled: true
+      max_instruction_chars: 72
+      max_description_chars: 160
+      move_overflow_to_description: true
+      strip_tool_and_variable_names: true
+      prefer_imperative_one_sentence: true
+    strict_intent_edge_match: false  # true：intent 条数与 skeleton 边不一致时 fail；默认自动 align
+    branch_skeleton_mode: llm        # llm=LLM 拓扑（推荐）| archetype=硬编码原型 | auto=仅业务匹配时用原型
+    use_archetype_skeleton: false    # 已废弃，请用 branch_skeleton_mode；false 等同 llm
+    strict_narrative_coherence: false # true：叙事断层（明确→再澄清）时 graph 校验 fail
+    generate_elements: true       # Phase 4：局部 guidelines/canned/obs（保留质量）
+    edge_enrich: true             # Step6：单态 edge instruction 用 DR+LLM 润色
+
+# 子 Journey（branch/edge）激活条件：以 Step3 蓝图 branch/edge_activation_conditions 为主侧权威
+# Step5/6 子包 conditions 消费主侧条件；子图 skeleton/states 按该条件设计 state/transition
+# 当前随 Step5/6 关闭；重开子 journey 时改回 true
+child_journey_activation:
+  enabled: false
+  use_llm: false                 # 有蓝图主侧条件时不再 LLM 另写激活句（代码层 prescribed 优先）
+  use_deep_research: reuse_step3   # off | reuse_step3 | reuse_step5 | fresh（reuse 无缓存时降级 fresh）
+  max_retry: 1                    # 平衡档：激活句 LLM 少重试
+  dr_snippet_max_chars: 800
+  max_condition_chars: 160         # 规则/LLM 激活句软上限（校验硬上限 180）
+  on_failure: rule_fallback
+
+# 主 Journey 激活条件语义（Step7，rewriter 之后、finalize 之前）
+main_journey_activation:
+  enabled: true
+  use_llm: false                 # 复用 Step3 journey_triggers 与主路径，避免固定增加一次 LLM
+  use_deep_research: reuse_step3   # off | reuse_step3 | reuse_step5 | fresh（优先复用 Step3 DR，避免二次搜索）
+  max_retry: 2
+  max_condition_chars_zh: 220
+  max_condition_chars_en: 280       # en-US 激活句字符上限（校验）
+  min_reasoning_chars: 40           # LLM 须先输出 reasoning 再写激活句
+  dr_snippet_max_chars: 1000
+  on_failure: rule_fallback
+
+# Main SOP 语义富化（Step7，在 rewriter 之前）
+main_sop_semantic_enricher:
+  enabled: true
+  llm_timeout_sec: 120
+  skip_if_instruction_distinct: true
+
+# Main SOP 业务语义重写（Step7，可选润色；失败保留 enricher 原稿）
+main_sop_rewriter:
+  enabled: false
+  max_retry: 2
+  preserve_state_name: false      # zh-CN 主路径允许 state_name 与 instruction 一致
+  min_cjk_ratio: 0.60
+  min_cjk_ratio_enforce: observe  # observe：不因子语言占比回退/抹平语义
+  on_failure: keep_input          # 禁止 fallback 全图替换
+  # 主 journey instruction 对齐 Parlant：每节点一句动作，细则进 description/guideline/observation
+  main_instruction_policy:
+    enabled: true
+    # 与 Step3「完整业务句 ≤180」对齐；过短会截断有格式 SOP 话术/数字
+    max_instruction_chars: 260
+    max_description_chars: 600
+    move_overflow_to_description: true
+    strip_tool_and_variable_names: true
+    prefer_imperative_one_sentence: false
+
+# Main Journey state.description：用真实入边 + 节点职责 + 未被 instruction 覆盖的要点构建上下文。
+# 不调用额外 LLM；instruction 保持独立可执行，description 不作为新事实来源。
+main_state_description_policy:
+  enabled: true
+  require_for_new_tasks: true
+  max_description_chars: 400
+  max_entry_conditions: 3
+  max_detail_fragments: 3
+  preserve_existing: true
+  duplicate_threshold: 0.90
+
+# 主 SOP 语义只读审计（默认关，不修改产物）
+main_sop_semantic_audit:
+  enabled: false
+  mode: observe
+
+step7_language_normalization:
+  # false：非中文（en-US/ja-JP 等）走 LLM 翻译自然语言字段；zh-CN 仍由 uses_pipeline_llm_language_rewrite 跳过
+  skip_llm_rewrite: false
+
+# Step3 图补全：锁定拓扑后只允许 add_edge / set_condition / drop_edge，禁止增删节点
+step3_graph_completion:
+  enabled: true
+  critic_pass: true
+  whole_graph_batch: true        # 一次提交全图，避免按父节点串行调用
+  critic_only_on_structural_issues: true # G1 后结构健康则跳过 critic/G3
+  max_parent_chunks: 8
+  skip_inline_flow: true          # FWD 等 inline_flow 已有源定义交叉边，不做全图 G1
+  require_evidence: true
+  negative_exit_pattern: "(失败|未通过|不匹配|不完整|拒绝|婉拒|升级|未收到|报错|核验失败|多次|未登录)"
+  blackbox_condition_pattern: "^(进入下一阶段|安全收尾|礼貌收尾|已完成处理)$"
+  post_assembly_review: true          # Step8 装配后再做一轮保真评审，然后执行终态无出边
+  post_assembly_polish: true          # 评审后全图推理总修：可按 SOP 原文单元补回缺失节点
+  post_assembly_review_only_on_defects: true # 确定性诊断通过时不再固定调用 LLM
+  max_source_restores: 6
+  post_polish_second_repair: true     # 总修+L0 后再收一轮：只补有出处的边 / 降收口关卡终态
+  max_second_repairs: 8
+
+# Journey 出口极性：只按语气类拆边/补续走，不含场景专名
+journey_exit_polarity:
+  enabled: true
+  agree_pattern: "(同意|愿意|(?<![未不])通过|确认本人|核验通过|明确确认)"
+  reject_stop_pattern: "(硬拒绝|停呼|不要再|别打|挂断|未通过|核验失败|明确拒绝|拒绝接听|终止联系)"
+  defer_pattern: "(忙碌|留言|稍后再|不方便)"
+  clause_split_pattern: "(?:或者|或)|[、,，；;]"
+  continue_condition: "未命中本节点负向出口时继续"
+  decline_condition: "客户不同意后续跟进或转接"
+  success_name_pattern: "((?<![未不])通过|成功|已解决|已完成)"
+  failure_name_pattern: "(失败|未通过|报错|未收到)"
+  agree_handoff_pattern: "(转人工|转接|回呼|负责人联系|专员回呼|承接)"
+  continue_agree_pattern: "(仍愿意继续|愿意继续|继续选|继续了解|继续沟通)"
+  default_close_sources:
+    - p0_close
+  default_close_condition_pattern: "(完成当前节点目标|进入礼貌收尾|本节点业务目标已完成)"
+
+# Step2 Deep Research 已命中业务时，不再二次搜索
+step3_reuse_step2_deep_research: true
+
+# 全局规则不按数量补齐；少于 3 条不影响 Step8/最终发布门禁。
+context_signal_quality_pass:
+  use_llm: false                 # 目录生成后用确定性映射，避免再做整包 refine
+  retry_empty_catalog: false     # 空结果留给 business repair，不重复同一目录请求
+
+global_guideline_topup:
+  enabled: false
+  target_min: 0
+  target_ideal: 0
+  max_rounds: 0
+
+step3_refined_main_sop_quality:
+  on_fail: merge_fields             # 禁止 revert_to_seed
+  lock_node_name: true
+
+# Main SOP 子旅程挂载（Step7 仅组装，不重分配）
+# - Step5/6 已按 parent_state_id / 包名写入挂载关系
+# - Step7 只做拷贝与 main_main child_journeys 声明，禁止 LLM 改挂到其他主节点
+main_sop_child_allocator:
+  enabled: false                  # false：assembly-only（默认）；true 亦不再调用 LLM，仅打日志
+  max_retry: 0                    # 保留字段，assembly 模式不使用
+
+# 已废弃：子 journey 反写主 trigger。主侧权威见 child_journey_blueprint + apply_main_child_triggers_from_blueprint
+main_child_journey_trigger_sync:
+  enabled: false
+
+# Step7 主 SOP child_journeys[].trigger：蓝图多条激活语义收敛为 Parlant 单条 contextual query
+main_child_journey_trigger_authority:
+  multi_condition_policy: first_only   # first_only | join_semicolon（legacy，勿用）
+  max_trigger_chars: 140
+
+# Step3 主–子流程蓝图（Deep Research + LLM → child_journey_blueprint.json，Step5/6/7 消费）
+child_journey_blueprint:
+  enabled: true
+  # true：即使蓝图对 node_002/003/004 标 needs_branch=false，仍按旧规则强制生成二级分支
+  respect_legacy_must_generate_nodes: false
+  llm_timeout_sec: 180
+  guardrail_mode: off
+  # A+B：高价值子流程（≤2 个 branch 节点；每节点 ≤2 个 core_user_intents）
+  high_value_policy:
+    max_branch_nodes: 2
+    max_core_intents_per_branch: 2
+    max_core_intents_per_edge: 1
+    require_branch_value_score: false
+    demote_below_score: 60
+  activation_semantics:
+    forbid_semicolon_multi_scene: true
+    max_activation_chars: 120
+
+# Step3 Parlant 上下文元素蓝图（Tools / Retrievers / Glossary / Variables）
+context_element_blueprint:
+  enabled: true
+  llm_enabled: false
+  llm_timeout_sec: 360
+  llm_attempts: 2
+  llm_max_nodes_per_call: 12
+  llm_retry_delay_sec: 2
+  guardrail_mode: off
+
+dehardcode_policy:
+  guardrail_mode: off
+
+# Main SOP 质量门禁（Step7）
+main_sop_quality_gate:
+  enabled: true                   # 启用主SOP结构+可读性+关键流转校验
+  threshold: 85                   # 通过阈值（同时要求无 error issue）
 
 # Step8 自动修复（可选：默认关闭）
 step8_auto_fix_json:
   enabled: false                  # 是否把 json_repair 修复结果回写到原 JSON 文件
 
-# Guideline 质量策略（Step3/Step5 过滤 + Step9 校验共用）
+# API3 constrained-call and delta prompt policy. Every field is explicit so
+# enabling this block cannot silently inherit environment-dependent defaults.
+api3_prompt_optimization:
+  enabled: true
+  compact_json: true
+  source_clause_index_enabled: true
+  delta_output_enabled: true
+  defect_closure_enabled: true
+  defect_closure_max_nodes: 12
+  max_source_evidence_chars: 10000
+  max_quality_feedback_chars: 4000
+  max_business_desc_chars: 1600
+  max_business_scenario_chars: 1200
+  max_clarification_chars: 4000
+  min_node_evidence_chars: 4
+  max_node_evidence_chars: 800
+  max_retry_failure_reason_chars: 1000
+  reuse_by_input_hash: true
+  specialized_system_prompt: true
+  specialized_system_prompt_text: "You are an API3 constrained repair worker. Return only the requested structured result and do not rewrite unrelated content."
+  semantic_drift_guard:
+    internal_tokens: ["API", "HTTP", "JSON", "SDK"]
+    business_allow_tokens: []
+  timeout_sec:
+    sop_preprocess: 165
+    global_rules: 165
+    hierarchy_enrich: 165
+    graph_repair: 165
+    semantic_routing: 165
+    canned_content: 165
+    journey_guidelines: 165
+  retry:
+    connect_error_max_attempts: 2
+    read_timeout_max_attempts: 1
+    identical_prompt_retry: false
+  scheduling:
+    generate_journey_guidelines_after_structural_preflight: true
+    rerun_only_defect_owner: true
+    skip_semantic_routing_when_complete: true
+
+# Guideline 质量策略（Step3/Step5 过滤 + Step8 校验共用）
 guideline_quality:
   min_condition_length: 6
+  min_global_guidelines: 0          # 按业务必要性生成；不足 3 条不作为发布门禁问题
+  max_global_guidelines: 20
+  min_journey_guidelines: 1
+  max_journey_guidelines: 5
   # condition 命中以下正则时，判定为“模糊不可执行”
   vague_condition_patterns:
     - "^必要时"
@@ -172,6 +558,132 @@ guideline_quality:
     - "timeout"
     - "failed"
     - "success"
+    # ja-JP guideline condition 触发语义
+    - "場合"
+    - "とき"
+    - "もし"
+    - "お客様"
+    - "顧客"
+    - "通話"
+    - "架電"
+    - "拒否"
+    - "確認"
+    - "検出"
+    - "システム"
+    - "状態"
+
+# 软阈值 + 价值兜底策略（Step3/Step5/Step6 裁剪；Step8 校验）
+soft_quota_policy:
+  enabled: true
+  minimum_score_threshold: 60
+  backstop_score_threshold: 75
+  global_soft_overflow_ratio: 0.10
+  minimum_edge_guideline_injection: 1
+  global_guidelines:
+    target: 20                      # 仅表示最多选取 20 条，不要求生成到 20 条
+    soft_cap: 20
+    max_backstop: 0
+    minimum_keep: 0                 # 不按数量补齐；只保留达到质量线的规则
+    min_score: 35                   # 完整 condition/action 的业务规则不应被通用高阈值全部清零
+  branch_total:
+    target: 2                       # 平衡档：电信类场景通常 2 个高价值 branch 即可
+    soft_cap: 2
+    max_backstop: 1
+    minimum_keep: 1
+    min_score: 35
+    backstop_score: 50
+  edge_total:
+    target: 1                       # 平衡档：最终包通常 1 条 edge 即可
+    soft_cap: 2
+    max_backstop: 1
+    minimum_keep: 1
+    min_score: 35
+    backstop_score: 50
+  branch_node_guidelines:
+    target: 3
+    soft_cap: 4
+    max_backstop: 1
+  branch_node_observations:
+    target: 2
+    soft_cap: 3
+    max_backstop: 1
+  edge_node_guidelines:
+    target: 2
+    soft_cap: 3
+    max_backstop: 1
+  edge_node_observations:
+    target: 2
+    soft_cap: 3
+    max_backstop: 1
+
+# Parlant 产物开关（journey 级 sop_observations 等）
+variable_values_enrichment:
+  use_llm: false                     # 枚举优先从变量描述提取；未知开放值允许为空
+
+parlant_output:
+  generate_sop_observations: false   # 主/子流程均不生成 sop_observations.json
+  generate_agent_observations: true  # Step3 全局规划 agent_observations.json（共享传感器）
+  generate_agent_observability: false # 不生成 00_agent_base/agent_observability.json
+  generate_user_profiles: false      # 不生成 00_agent_base/agent_user_profiles.json
+  generate_variables: true           # 单独恢复 Variables（Tools/Glossary 仍下线）
+
+# SOP LLM 语义骨架 / 层级折叠（禁止在代码硬编码阈值）
+sop_skeleton:
+  min_procedure_chars: 80            # 无格式文本最短长度，低于此不调用 LLM
+  min_stages: 3
+  max_stages: 16
+  # 路由：hierarchy_detected=True → 格式解析；False 且够长 → LLM
+  skip_source_formats: ["step1_markdown", "at_separated", "empty"]
+
+# 有格式层级主 SOP：Journey 层确定性构图（父子分流 + 叶子汇合下一主阶段）
+main_journey_hierarchy_graph:
+  enabled: true
+  min_nodes: 4
+  min_parent_links: 2
+  enrich_semantics: true          # 有格式：LLM 只填语义文案，不改 target
+
+# 有格式 SOP 的跨行业语义分类词表。这里只定义语义类别，不定义具体业务流程；
+# 新行业表达可通过配置扩展，不需要修改 Python 构图代码。
+main_journey_hierarchy_semantics:
+  terminal_pattern: "(礼貌结束|结束对话|结束流程|礼貌挂机|挂断|挂机|再见|先不打扰|终止(?:本次)?(?:受理|办理|服务)|停止(?:本次)?(?:受理|办理|服务)|(?:转接|转入|进入|转)?人工(?:客服|服务|坐席)?|人工处理|升级(?:至|到)?(?:专家|专席|二线|人工)|转(?:专家|专席|二线)(?:坐席|客服)?)"
+  handoff_pattern: "((?:转接|转入|进入|转)?人工(?:客服|服务|坐席)?|人工处理|接入人工|升级(?:至|到)?(?:专家|专席|二线|人工)|转(?:专家|专席|二线)(?:坐席|客服)?)"
+  end_pattern: "(挂断|挂机|再见|结束|先不打扰|终止(?:本次)?(?:受理|办理|服务)|停止(?:本次)?(?:受理|办理|服务))"
+  subflow_pattern: "^(进入|转入|重新|返回|回到|收集)"
+  retention_pattern: "(挽留|挽回|再考虑|保留意向|解决顾虑|消除顾虑|分析原因|探询.*顾虑)"
+  rejection_pattern: "(拒绝|婉拒|不接受|不同意|暂不办理|暂缓|不考虑|顾虑)"
+
+# 主 Journey P0 无边收口策略（仅真叶子/显式收口可关终态）
+main_journey_p0:
+  close_name_patterns:
+    - "(结束|收尾|转人工|礼貌结束|礼貌收尾|结束对话|结束通话|预约完成|安全收尾|导流结束)"
+  continue_hint_patterns:
+    - "(进入下一步|继续后续|继续下一步|则进入\\s*\\d|随后进入)"
+  terminal_hint_patterns:
+    - "(转人工|结束对话|礼貌结束|不再办理)"
+
+# 独立分流锚点（SOP 命中则强制独立阶段；pattern 为正则，tokens 用于覆盖校验）
+independent_branch_anchors:
+  - pattern: "未成年[人童]?[^。；\\n]{0,48}(锁定|柜台|材料|监护)"
+    label: "未成年人处理"
+    tokens: ["未成年", "监护"]
+  - pattern: "(转人工|转接人工)[^。；\\n]{0,40}(工单|创建|可追溯|优先为您接入)"
+    label: "转人工处理"
+    tokens: ["转人工", "工单"]
+
+# Variables 抽取：仅保留实际用于全局 agent guideline 的少量运行时变量。
+variable_extract:
+  max_variables: 3
+  scenario_max_variables: 20        # API2/API3 agentScenario 路径；超限报错，不静默截断
+  hash_slot_regex: "#([^#\\n]{1,40})#"
+  brace_slot_regex: "\\{([^{}\\n]{1,40})\\}"
+  generic_min_variables: []         # 最少 0 个；禁止为凑数量生成通用变量
+  domain_packs: []
+
+# 元素关联强化策略（SOP ↔ guideline/observation/response）
+relationship_policy:
+  enabled: true
+  require_guideline_observation_links: false   # observation 按需绑定：不是每条 guideline 都必须声明 observation 依赖
+  require_guideline_response_links: false      # 不强制每个 guideline 都绑定；已声明的双向引用仍必须指向存在元素
 
 # Logging Configuration
 logging:
@@ -197,3 +709,42 @@ version:
     - "Multi-Agent Debate Framework"
     - "Deep Research 工具封装"
     - "Configurable agent prompts and tools"
+
+# API3 Main Journey 权威切换。Shadow 必须冻结、hash 自洽且无 blocker；
+# 新图按独立质量门禁接管，不要求复制 legacy 的 State 集合或执行图。
+api3_main_journey_authority:
+  enabled: true
+  producer: shadow_compiler
+  selection_mode: quality_gate
+  require_graph_equal: false
+
+# 领域词表（2026-07-30 硬编码治理：从代码迁入配置；仅放通用领域词汇，禁止写具体客户/业务名）
+domain_lexicon:
+  # 跨行业污染词：出现在产物中但不在当前业务语料/白名单内时判为模板污染
+  contamination_terms: ["挂号", "退号", "号源", "就诊", "就诊卡", "院区", "科室", "医生",
+    "住客", "客房", "航班", "舱位", "退换货", "物流",
+    "保险", "保单", "续保", "投保", "理赔", "退保", "挽留", "欠款",
+    "insurance", "policy", "premium", "claim", "underwriting", "retention",
+    "车型", "试驾", "购车", "首付", "月供", "提前结清", "违约金"]
+  # 行业白名单规则：业务语料命中 detect 任一词时，allow 内词汇豁免污染判定
+  industry_allow_rules:
+    - detect: ["保险", "insurance", "承保", "保单", "理赔"]
+      allow: ["保险", "保单", "续保", "投保", "理赔", "退保", "挽留",
+        "insurance", "policy", "premium", "claim", "underwriting", "retention",
+        "coverage", "policyholder"]
+    - detect: ["汽车", "automotive", "贷款", "loan", "车型", "vehicle", "金融"]
+      allow: ["车型", "试驾", "购车", "首付", "月供", "提前结清", "违约金",
+        "vehicle", "loan", "financing"]
+  # 场景探测器词表（canned 兜底链路的跨域守卫使用）
+  scenario_detectors:
+    finance_settlement: ["贷款", "结清", "借据", "违约金", "消费金融", "提前还款", "账户安全", "身份验证", "两要素",
+      "financial_loan", "identity_verify"]
+    insurance_outbound: ["保险", "外呼", "投保", "理赔", "继保", "续保", "保険", "クーリング"]
+  # 主题锚词增量（合并进通用 theme_anchors；禁止写具体客户名）
+  theme_anchors:
+    - key: prepay
+      anchors: ["提前结清", "预约还款", "未结清", "合同尾号", "结清条件", "预约日期"]
+    - key: login_verify
+      anchors: ["登录", "身份证号", "手机号", "双因素", "身份验证"]
+    - key: high_risk
+      anchors: ["高危", "高敏感", "转人工", "接入人工"]

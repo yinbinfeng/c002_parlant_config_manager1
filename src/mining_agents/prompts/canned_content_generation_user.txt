@@ -1,0 +1,12 @@
+请为以下**已绑定**的 guideline↔canned 对撰写客户可听话术。
+
+【Language Policy】
+{language_instruction}
+
+【业务描述】
+{business_desc}
+
+{business_scenario_block}
+
+【已绑定对（逐条撰写，禁止复用同一句）】
+{bindings_json}

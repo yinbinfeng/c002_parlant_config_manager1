@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Optional
 from pathlib import Path
+import os
 import sys
 
 from loguru import logger
@@ -19,6 +20,11 @@ from loguru import logger
 
 
 _CONFIGURED_SIGNATURE: Optional[str] = None
+
+
+def _ensure_correlation_fields(record) -> None:
+    record["extra"].setdefault("task_id", "-")
+    record["extra"].setdefault("run_id", "-")
 
 
 def _reconfigure_stdio_utf8() -> None:
@@ -72,13 +78,14 @@ def configure_logging(
     log_file: Optional[str] = None,
     json_format: bool = False,
 ):
-    """配置全局 logger（幂等）。
+    """配置全局 logger（幂等），非空 LOG_LEVEL 环境变量优先于传入等级。
 
     说明：loguru 的入口是 `logger.configure()`，可多次调用但同签名重复调用不重复配置。
     """
     global _CONFIGURED_SIGNATURE
 
-    log_level = _coerce_level(level)
+    log_level = _coerce_level(os.getenv("LOG_LEVEL", "").strip() or level)
+    logger.level(log_level)
 
     signature = f"level={log_level}|log_file={log_file or ''}|json={int(bool(json_format))}"
     if _CONFIGURED_SIGNATURE == signature:
@@ -86,10 +93,16 @@ def configure_logging(
 
     # 移除所有现有的 handler
     logger.remove()
+    logger.configure(patcher=_ensure_correlation_fields)
     _reconfigure_stdio_utf8()
 
     # 添加控制台 handler（flush 包装，避免子进程/非 TTY 下缓冲导致「长时间无输出」）
-    log_format = "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
+    log_format = (
+        "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | "
+        "task={extra[task_id]} run={extra[run_id]} | "
+        "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - "
+        "<level>{message}</level>"
+    )
     _err = _FlushingTextStream(sys.stderr)
     logger.add(_err, format=log_format, level=log_level, colorize=_err.isatty())
 
@@ -99,7 +112,11 @@ def configure_logging(
         if json_format:
             logger.add(
                 str(log_file),
-                format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
+                format=(
+                    "{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | "
+                    "task={extra[task_id]} run={extra[run_id]} | "
+                    "{name}:{function}:{line} - {message}"
+                ),
                 level=log_level,
                 serialize=True,
                 encoding="utf-8",

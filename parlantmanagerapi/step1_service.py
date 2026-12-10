@@ -6,10 +6,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Dict, Tuple
 
-from dotenv import load_dotenv
-
 from src.mining_agents.engine import build_core_engine
+from src.mining_agents.utils.model_name_resolver import ensure_dotenv_loaded
 from src.mining_agents.utils.language_utils import get_primary_language, parse_supported_languages
+from src.mining_agents.utils.logger import logger
+from .config_paths import describe_system_config_resolution, resolve_system_config_path
 
 
 def compose_business_inputs(
@@ -33,8 +34,8 @@ def _build_step1_args(
     supported_languages: str,
     agent_name: str,
 ) -> argparse.Namespace:
-    project_root = Path(__file__).resolve().parents[1]
-    config_path = project_root / "egs" / "v0.1.0_minging_agents" / "config" / "system_config.yaml"
+    config_path = resolve_system_config_path()
+    logger.info("parlantmanager Step1 config resolution: %s", describe_system_config_resolution())
 
     return argparse.Namespace(
         business_desc=business_desc,
@@ -67,10 +68,7 @@ async def run_step1_and_get_sop(
     supported_languages: str,
     agent_name: str,
 ) -> Dict[str, Any]:
-    project_root = Path(__file__).resolve().parents[1]
-    env_path = project_root / ".env"
-    if env_path.exists():
-        load_dotenv(env_path)
+    ensure_dotenv_loaded()
 
     with TemporaryDirectory(prefix="parlant_step1_") as tmp:
         args = _build_step1_args(

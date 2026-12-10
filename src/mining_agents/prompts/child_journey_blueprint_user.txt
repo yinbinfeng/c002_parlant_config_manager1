@@ -1,0 +1,87 @@
+﻿请阅读以下材料，为每个主 SOP 节点输出主–子流程规划 JSON。
+
+## 业务
+- business_desc:
+{business_desc}
+
+- business_scenario:
+{business_scenario}
+
+## 主 SOP 节点（必须逐条覆盖）
+{main_nodes_json}
+
+## Deep Research 摘要（可引用其结论支撑 needs_* 判断）
+{deep_research_snippet}
+
+## Step2 澄清要点（节选）
+{clarification_snippet}
+
+## 配额提醒（A+B）
+- needs_branch=true 的节点总数不得超过 **{branch_quota_max}**（与运行时 soft_cap 一致）。
+- 每个 needs_branch=true 节点：core_user_intents 长度 1～2；branch_activation_conditions 长度 1。
+- 必须填写 branch_value_score / branch_value_reason，按分数保留高价值节点。
+
+## 输出 JSON Schema（严格遵守）
+{
+  "schema_version": 1,
+  "nodes": [
+    {
+      "node_id": "node_002",
+      "node_name": "与输入一致",
+      "journey_role": "main_transition | branch_journey | edge_journey",
+      "needs_branch": true,
+      "branch_value_score": 85,
+      "branch_value_reason": "为何本节点值得占用有限的 branch 配额",
+      "core_user_intents": [
+        "客户明确拒绝或要求对比竞品",
+        "客户质疑费用并要求减免"
+      ],
+      "branch_complexity": "standard",
+      "branch_rationale": "为什么需要或不需要 branch journey",
+      "branch_activation_conditions": [
+        "客户在主节点提出需多轮澄清或异议处理的诉求，且默认主路径无法一次办结"
+      ],
+      "needs_edge": true,
+      "edge_rationale": "为什么需要或不需要 edge journey",
+      "edge_activation_conditions": [
+        "客户在主节点出现沉默、情绪激动、拒绝配合或系统/身份异常等偏离信号"
+      ],
+      "edge_priority": "critical | normal | optional",
+      "allow_child_journey_on_node": true,
+      "required_transitions": [
+        {
+          "target_state_id": "node_004",
+          "condition": "什么业务条件下从该主节点流转到目标节点"
+        }
+      ],
+      "parent_child_relation": "主节点与子 Journey 的业务承接关系；说明子 Journey 完成后如何回归主流程",
+      "split_decision_reason": "按 Parlant 官方语义说明：为什么这是独立 Journey，而不是主 Journey 内一条 transition / fork；若不拆，也说明原因",
+      "branch_archetype": "intent_clarification | multi_path_processing | generic",
+      "branch_state_roles": [
+        {
+          "state_id": "branch_state_000",
+          "role": "gate_intent | clarify_intent | classify_intent | label_intent | path_fork | ...",
+          "purpose": "该 state 在子剧本中的职责（一句话）"
+        }
+      ]
+    }
+  ]
+}
+
+字段要求：
+- journey_role 若该节点主要由主流程 transition 表达，填 main_transition；若主要需要独立 branch，填 branch_journey；若只需要异常恢复，填 edge_journey。
+- 当 needs_branch=false 时 branch_activation_conditions 必须为 []。
+- 当 needs_edge=false 时 edge_activation_conditions 必须为 []。
+- 当 needs_branch=true 时 len(branch_activation_conditions) 必须恰好为 1；当 needs_edge=true 时 len(edge_activation_conditions) 必须恰好为 1。
+- conditions 必须像 Parlant 官方 Conditions 一样，是自然语言激活查询，描述“何种上下文应激活该 journey”；每条约 40～120 字，禁止在同一条内用「；」罗列多个独立场景。
+- 反例（错误）：把「高配合度直接推进」与「低配合度需多轮澄清」写成 branch_activation_conditions 的两条元素；应合并为 1 句「何时激活 branch」。
+- 当业务为中文场景时，branch_activation_conditions / edge_activation_conditions 必须全部使用简体中文，禁止英文。
+- edge_priority 用于后续 edge soft quota 裁剪：用户立即拒绝、合法性质疑、投诉/拒呼等合规高压场景必须标 critical。
+- allow_child_journey_on_node 表示该节点是否允许挂 child_journeys；结束节点必须 false。
+- required_transitions 用于主 SOP 强制补齐业务必要流转，不要写机器表达式。
+- 不要输出空 parent_child_relation / split_decision_reason。
+- needs_branch=true 时 branch_archetype 默认填 generic，由 Step5 LLM 按业务设计分支拓扑；仅当业务明确是「咨询/投诉/订单」三类互斥客服场景时才填 multi_path_processing。
+- 禁止仅因行业印象默认 multi_path_processing 或 intent_clarification 硬骨架；仅当 SOP 原文明确是互斥多路径时才使用。
+- branch_state_roles 与 archetype 一致，描述各 branch_state 职责，供 Step5 填 instruction 时衔接。
+
+仅输出 JSON 对象。

@@ -109,6 +109,19 @@ class DeepResearchTool:
                     # 某些运行时不可重配，保持兼容
                     continue
 
+    @staticmethod
+    def _as_bool(value, default: bool = False) -> bool:
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return default
+        text = str(value).strip().lower()
+        if text in ("1", "true", "yes", "on"):
+            return True
+        if text in ("0", "false", "no", "off", ""):
+            return False
+        return default
+
     def _debug_log(self, run_id: str, hypothesis_id: str, location: str, message: str, data: dict):
         # region agent log
         try:
@@ -251,6 +264,7 @@ class DeepResearchTool:
         """初始化真实模式下的组件"""
         try:
             try:
+                import httpx
                 from tavily import AsyncTavilyClient
             except ImportError as ie:
                 raise RuntimeError(
@@ -260,9 +274,29 @@ class DeepResearchTool:
             tavily_api_key = str(self.config.get("tavily_api_key") or "").strip()
             if not tavily_api_key:
                 raise RuntimeError("tavily_api_key is empty in real mode")
-            self.tavily_client = AsyncTavilyClient(api_key=tavily_api_key)
+            # Windows 系统代理常导致 Tavily ConnectError；默认直连（trust_env=False）。
+            # 配置：.env 的 TAVILY_TRUST_ENV，或 config.tavily_trust_env（true 才走代理）。
+            trust_env = self._as_bool(
+                self.config.get("tavily_trust_env", os.getenv("TAVILY_TRUST_ENV", "false")),
+                default=False,
+            )
+            tavily_base_url = str(
+                self.config.get("tavily_base_url")
+                or os.getenv("TAVILY_API_BASE_URL")
+                or "https://api.tavily.com"
+            ).strip()
+            http_client = httpx.AsyncClient(
+                base_url=tavily_base_url,
+                trust_env=trust_env,
+            )
+            self.tavily_client = AsyncTavilyClient(api_key=tavily_api_key, client=http_client)
             self._tavily_connected = True
-            self.logger.info("DeepResearchTool initialized in REAL mode with Tavily Python SDK")
+            self.logger.info(
+                "DeepResearchTool initialized in REAL mode with Tavily Python SDK "
+                "(base_url={}, trust_env={})",
+                tavily_base_url,
+                trust_env,
+            )
         except Exception as e:
             self._debug_log(
                 run_id="pre-fix-deep-research",

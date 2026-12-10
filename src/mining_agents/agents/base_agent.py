@@ -6,6 +6,7 @@ import time
 import os
 import json
 import asyncio
+import inspect
 import re
 import traceback
 from datetime import datetime
@@ -18,7 +19,36 @@ from agentscope.tool import Toolkit, ToolResponse
 from ..utils.logger import logger
 from ..utils.error_handler import AgentErrorHandler, FallbackStrategy
 from ..utils.performance_tracker import get_performance_tracker
+from ..utils.llm_error_diagnostics import (
+    DiagnosticAsyncHttpxClient,
+    capture_llm_prompt,
+    exception_chain_types,
+    reset_http_diagnostic_context,
+    set_http_diagnostic_context,
+    transport_error_details,
+)
 from ..tools.deep_research import push_deep_research_audit_context, reset_deep_research_audit_context
+
+
+async def _await_with_application_deadline(awaitable: Any, timeout_sec: float) -> Any:
+    """Enforce a deadline without waiting for cancellation-resistant transports."""
+
+    if timeout_sec <= 0:
+        return await awaitable
+    task = asyncio.create_task(awaitable)
+    done, _pending = await asyncio.wait({task}, timeout=timeout_sec)
+    if task in done:
+        return task.result()
+    task.cancel()
+
+    def consume_result(completed: asyncio.Task) -> None:
+        try:
+            completed.result()
+        except (BaseException, asyncio.CancelledError):
+            pass
+
+    task.add_done_callback(consume_result)
+    raise TimeoutError(f"application deadline exceeded after {timeout_sec}s")
 
 
 class BaseAgent:
@@ -233,6 +263,33 @@ class BaseAgent:
         oc = getattr(self.orchestrator, "config", None) or {}
         return bool(oc.get("mock_mode", True))
 
+    def _format_llm_empty_error(self, detail: str) -> str:
+        """空响应时给出可操作的网关/模型排查提示。"""
+        model_name, model_source = self._resolve_model_name_with_source()
+        base_url = (os.getenv("OPENAI_BASE_URL") or "").strip()
+        hints: List[str] = []
+        if "bedrock-runtime" in base_url and "mantle" not in base_url:
+            hints.append(
+                "OPENAI_BASE_URL 指向 bedrock-runtime 原生端点，不支持 OpenAI 兼容 API；"
+                "请改用 https://bedrock-mantle.us-east-2.api.aws/openai/v1"
+            )
+        from ..utils.llm_api_compat import uses_responses_api
+
+        if uses_responses_api(model_name):
+            hints.append(
+                "openai.gpt-5* 仅支持 Responses API；若仍失败请确认账号已开通该模型，"
+                "且 OPENAI_BASE_URL 为 bedrock-mantle .../openai/v1"
+            )
+        if "claude-opus" in model_name.lower():
+            hints.append(
+                "当前账号可能未开通 anthropic.claude-opus-4-7，可改用 qwen.qwen3-235b-a22b-2507-v1:0"
+            )
+        hint_text = "；".join(hints) if hints else "请检查 OPENAI_BASE_URL、QWEN_MODEL_NAME 与账号模型权限"
+        return (
+            f"[{self.name}] LLM returned empty response ({detail}) in real mode; "
+            f"model={model_name} (source={model_source}), base_url={base_url or '(default)'}. {hint_text}"
+        )
+
     @staticmethod
     def _text_from_chat_response(result: Any) -> str:
         """从 AgentScope ChatResponse（或兼容结构）提取正文，跳过 thinking 块。"""
@@ -397,16 +454,17 @@ class BaseAgent:
 
     def _resolve_model_name_with_source(self) -> tuple[str, str]:
         """统一模型名优先级，并返回来源标记。"""
-        env_model_name = (os.getenv("QWEN_MODEL_NAME") or "").strip()
-        if env_model_name:
-            return env_model_name, "env"
+        from ..utils.model_name_resolver import resolve_llm_model_name
+
+        profile = getattr(self.orchestrator, 'config', {}).get('model_profile')
+        if profile:
+            return profile['model_name'], f"profile:{profile['name']}"
+
         nested = self.model_config.get('config', {})
         if not isinstance(nested, dict):
             nested = {}
         yaml_model_name = self.model_config.get('model_name') or nested.get('model_name')
-        if yaml_model_name:
-            return yaml_model_name, "yaml"
-        return 'Qwen/Qwen3.5-27B', "default"
+        return resolve_llm_model_name(yaml_model_name)
 
     def _resolve_model_name(self) -> str:
         """统一模型名优先级：QWEN_MODEL_NAME > yaml.model_name > 默认值。"""
@@ -430,6 +488,11 @@ class BaseAgent:
         enable_thinking = self.model_config.get('enable_thinking')
         if enable_thinking is None:
             enable_thinking = nested_config.get('enable_thinking')
+        reasoning_effort = self.model_config.get('reasoning_effort')
+        if reasoning_effort is None:
+            reasoning_effort = nested_config.get('reasoning_effort')
+        if reasoning_effort is None:
+            reasoning_effort = getattr(self.orchestrator, 'config', {}).get('api3_reasoning_effort')
         timeout_sec = self.model_config.get('timeout_sec')
         if timeout_sec is None:
             timeout_sec = nested_config.get('timeout_sec')
@@ -470,6 +533,12 @@ class BaseAgent:
             base_url = os.getenv("OPENAI_BASE_URL") or base_url
         if not base_url:
             base_url = "https://api.openai.com/v1"
+
+        profile = getattr(self.orchestrator, 'config', {}).get('model_profile')
+        if profile:
+            api_key = profile['api_key']
+            base_url = profile['base_url']
+            timeout_sec = profile.get('timeout_sec') or timeout_sec
         
         self._debug_log(
             run_id="post-fix",
@@ -498,30 +567,70 @@ class BaseAgent:
                 model_kwargs["generate_kwargs"] = {"temperature": temperature}
             return DashScopeChatModel(**model_kwargs)
         else:
-            # 初始化 OpenAIChatModel 或兼容模型
+            # OpenAI 兼容网关：按模型分流 Chat Completions / Responses API
+            from ..utils.llm_api_compat import (
+                OpenAIResponsesChatModel,
+                should_omit_chat_temperature,
+                uses_qwen_thinking_extra_body,
+                uses_responses_api,
+            )
+
+            client_kwargs = {"timeout": float(timeout_sec)}
+            client_kwargs["http_client"] = DiagnosticAsyncHttpxClient(
+                timeout=float(timeout_sec), trust_env=False
+            )
+            if base_url:
+                client_kwargs["base_url"] = base_url
+            if profile and profile['headers']:
+                client_kwargs['default_headers'] = profile['headers']
+            generate_kwargs = {}
+            use_responses = (profile and profile['wire_api'] == 'responses') or uses_responses_api(model_name)
+            if temperature is not None and not use_responses and not should_omit_chat_temperature(model_name):
+                generate_kwargs["temperature"] = temperature
+
+            if use_responses:
+                if profile and profile.get('store') is not None:
+                    generate_kwargs['store'] = bool(profile['store'])
+                if reasoning_effort:
+                    effort = str(reasoning_effort).strip().lower()
+                    if effort not in {'none', 'low', 'medium', 'high', 'xhigh'}:
+                        raise ValueError(f'Invalid Responses reasoning_effort: {reasoning_effort}')
+                    generate_kwargs['reasoning'] = {'effort': effort}
+                self.logger.info(
+                    "LLM API route: Responses (model={}, base_url={}, reasoning_effort={})",
+                    model_name,
+                    base_url,
+                    reasoning_effort or 'model_default',
+                )
+                return OpenAIResponsesChatModel(
+                    model_name=model_name,
+                    api_key=api_key,
+                    stream=False,
+                    client_kwargs=client_kwargs,
+                    generate_kwargs=generate_kwargs,
+                )
+
+            # Qwen/GLM/Kimi 等：Chat Completions
             model_kwargs = {
                 "model_name": model_name,
             }
             if api_key:
                 model_kwargs["api_key"] = api_key
-            if base_url:
-                model_kwargs["client_kwargs"] = {
-                    "base_url": base_url,
-                    "timeout": float(timeout_sec),
+            model_kwargs["client_kwargs"] = client_kwargs
+            if uses_qwen_thinking_extra_body(model_name):
+                # 与 Qwen 兼容接口建议一致：默认关闭 thinking；仅当配置显式为 true 时开启
+                thinking_on = enable_thinking is True
+                generate_kwargs["extra_body"] = {
+                    "chat_template_kwargs": {"enable_thinking": thinking_on},
                 }
-            else:
-                model_kwargs["client_kwargs"] = {
-                    "timeout": float(timeout_sec),
-                }
-            generate_kwargs = {}
-            if temperature is not None:
-                generate_kwargs["temperature"] = temperature
-            # 与 Qwen/OpenAI 兼容接口建议一致：默认关闭 thinking，减少多余块与下游 JSON 解析风险；仅当配置显式为 true 时开启
-            thinking_on = enable_thinking is True
-            generate_kwargs["extra_body"] = {
-                "chat_template_kwargs": {"enable_thinking": thinking_on},
-            }
             model_kwargs["generate_kwargs"] = generate_kwargs
+            # 非 OpenAI 官方网关（Bedrock Mantle 等）对流式 SSE 支持不稳定，统一非流式
+            model_kwargs["stream"] = False
+            self.logger.info(
+                "LLM API route: Chat Completions (model={}, base_url={})",
+                model_name,
+                base_url,
+            )
             return OpenAIChatModel(**model_kwargs)
     
     def _init_model(self):
@@ -675,6 +784,36 @@ class BaseAgent:
         Returns:
             大模型的回复
         """
+        context = context or {}
+        from ..utils.api3_prompt_optimization import prompt_hash
+
+        request_hash = prompt_hash(prompt)
+        ledger = context.get("llm_call_ledger")
+        ledger = ledger if isinstance(ledger, list) else None
+        cache = context.get("llm_response_cache")
+        cache = cache if isinstance(cache, dict) else None
+        cache_key = f"{context.get('call_purpose', '')}:{request_hash}"
+        timeout_sec = float(context.get("llm_timeout_sec") or 0)
+        if context.get("llm_reuse_by_input_hash") and cache is not None and cache_key in cache:
+            if ledger is not None:
+                ledger.append(
+                    {
+                        "prompt_hash": request_hash,
+                        "call_purpose": context.get("call_purpose", ""),
+                        "provider_attempts": 0,
+                        "application_timeout_sec": timeout_sec,
+                        "status": "cached",
+                    }
+                )
+            return str(cache[cache_key])
+
+        audit = {
+            "prompt_hash": request_hash,
+            "call_purpose": context.get("call_purpose", ""),
+            "provider_attempts": 0,
+            "application_timeout_sec": timeout_sec,
+            "status": "started",
+        }
         if not self.model:
             if self._is_mock_mode(context):
                 self.logger.warning("Model not initialized, returning mock response")
@@ -685,7 +824,11 @@ class BaseAgent:
 
         try:
             messages = []
-            sys_prompt = self.system_prompt or self._get_default_system_prompt()
+            sys_prompt = str(
+                context.get("llm_system_prompt_override")
+                or self.system_prompt
+                or self._get_default_system_prompt()
+            )
             if sys_prompt:
                 messages.append({"role": "system", "content": sys_prompt})
             messages.append({"role": "user", "content": prompt})
@@ -693,24 +836,90 @@ class BaseAgent:
                 f"[{self.name}] LLM request messages: {self._preview_text(json.dumps(messages, ensure_ascii=False))}",
             )
             max_retries, base_delay = self._llm_retry_config()
+            if "llm_connection_retry_count" in context:
+                max_retries = max(0, int(context.get("llm_connection_retry_count") or 0))
+            sdk_retries_value = getattr(getattr(self.model, "client", None), "max_retries", None)
+            sdk_retries = sdk_retries_value if isinstance(sdk_retries_value, int) else None
+            diagnostic_task_id = str(context.get("task_id") or "-")
+            self.logger.info(
+                "[{}] LLM diagnostic request task={} prompt_hash={} prompt_chars={} "
+                "application_timeout_sec={} outer_timeout_sec={} sdk_timeout={} "
+                "sdk_max_retries={} application_max_retries={}",
+                self.name, diagnostic_task_id, request_hash, len(prompt), timeout_sec,
+                context.get("outer_timeout_sec"),
+                getattr(getattr(self.model, "client", None), "timeout", None),
+                sdk_retries, max_retries,
+            )
+            try:
+                capture = capture_llm_prompt(
+                    messages, agent_name=self.name, task_id=diagnostic_task_id,
+                )
+            except Exception as capture_error:
+                self.logger.warning(
+                    "[{}] LLM diagnostic prompt capture unavailable error_type={}",
+                    self.name, type(capture_error).__name__,
+                )
+            else:
+                self.logger.info(
+                    "[{}] LLM diagnostic prompt captured path={} chars={} sha256={}",
+                    self.name, capture["path"], capture["chars"], capture["sha256"],
+                )
+                for index, chunk in enumerate(capture["log_chunks"], start=1):
+                    self.logger.info(
+                        "[{}] LLM diagnostic prompt content sha256={} part={}/{} prompt_json={}",
+                        self.name, capture["sha256"], index,
+                        len(capture["log_chunks"]), chunk,
+                    )
             result = None
             for attempt in range(max_retries + 1):
                 self.performance_tracker.record_llm_call(self.name)
+                audit["provider_attempts"] += 1
+                attempt_started = time.monotonic()
                 try:
-                    result = await self.model(messages)
+                    diagnostic_token = set_http_diagnostic_context({
+                        "task_id": diagnostic_task_id,
+                        "agent": self.name,
+                        "prompt_sha256": request_hash,
+                        "application_attempt": attempt + 1,
+                    })
+                    try:
+                        result = await _await_with_application_deadline(
+                            self.model(messages), timeout_sec
+                        )
+                    finally:
+                        reset_http_diagnostic_context(diagnostic_token)
+                    self.logger.info(
+                        "[{}] LLM provider attempt completed attempt={}/{} elapsed_sec={:.1f} "
+                        "sdk_max_retries={}",
+                        self.name, attempt + 1, max_retries + 1,
+                        time.monotonic() - attempt_started, sdk_retries,
+                    )
                     break
                 except Exception as e:
-                    if not self._is_retryable_llm_error(e) or attempt >= max_retries:
+                    elapsed_sec = time.monotonic() - attempt_started
+                    error_chain = exception_chain_types(e)
+                    application_deadline = isinstance(e, TimeoutError) and "application deadline" in str(e)
+                    transport_detail = transport_error_details(e)
+                    if application_deadline or not self._is_retryable_llm_error(e) or attempt >= max_retries:
+                        self.logger.warning(
+                            "[{}] LLM provider attempt failed attempt={}/{} elapsed_sec={:.1f} "
+                            "application_timeout_sec={} sdk_max_retries={} error_chain={} transport_detail={}",
+                            self.name, attempt + 1, max_retries + 1, elapsed_sec,
+                            timeout_sec, sdk_retries, error_chain, transport_detail,
+                        )
                         raise
                     delay = base_delay * (2 ** attempt)
                     self.logger.warning(
-                        f"[{self.name}] LLM connection issue, retrying ({attempt + 1}/{max_retries}) after {delay:.1f}s: "
-                        f"{type(e).__name__}: {self._safe_error_text(e)}",
+                        "[{}] LLM connection issue, retrying ({}/{}) after {:.1f}s "
+                        "elapsed_sec={:.1f} application_timeout_sec={} sdk_max_retries={} "
+                        "error_chain={} transport_detail={}",
+                        self.name, attempt + 1, max_retries, delay, elapsed_sec,
+                        timeout_sec, sdk_retries, error_chain, transport_detail,
                     )
                     await asyncio.sleep(delay)
 
-            # 兼容流式输出：result 可能是 AsyncGenerator[ChatResponse]
-            if hasattr(result, "__aiter__"):
+            # 兼容流式输出：仅对真正的 async generator 消费 chunk（ChatResponse 也有 __aiter__ 键但不能 async for）
+            if inspect.isasyncgen(result):
                 last = None
                 async for chunk in result:
                     last = chunk
@@ -719,16 +928,21 @@ class BaseAgent:
             if result is None:
                 if self._is_mock_mode(context):
                     return self._get_mock_response(prompt)
-                raise RuntimeError(f"[{self.name}] LLM returned empty response (None) in real mode")
+                raise RuntimeError(self._format_llm_empty_error("None"))
 
             response = self._text_from_chat_response(result)
             if not response and self._is_mock_mode(context):
                 response = self._get_mock_response(prompt)
             elif not response:
-                raise RuntimeError(f"[{self.name}] LLM response has no extractable text in real mode")
+                raise RuntimeError(self._format_llm_empty_error("no extractable text"))
 
             self.logger.info(f"LLM response received, length: {len(response)}")
             self.logger.info(f"[{self.name}] LLM response content: {self._preview_text(response)}")
+            if context.get("llm_reuse_by_input_hash") and cache is not None:
+                cache[cache_key] = response
+            audit["status"] = "completed"
+            if ledger is not None:
+                ledger.append(audit)
             return response
             
         except Exception as e:
@@ -738,6 +952,10 @@ class BaseAgent:
                 f"[{self.name}] LLM exception detail: type={type(e).__name__}, repr={e!r}, "
                 f"traceback={''.join(traceback.format_exception(type(e), e, e.__traceback__, limit=12))}",
             )
+            audit["status"] = "failed"
+            audit["error"] = self._safe_error_text(e)
+            if ledger is not None:
+                ledger.append(audit)
             raise RuntimeError(error_msg) from e
     
     async def call_react_agent(self, prompt: str, context: Dict[str, Any] = None) -> str:
@@ -773,22 +991,58 @@ class BaseAgent:
             logging_cfg = system_config.get("logging", {}) or {}
             interval = max(3, int(logging_cfg.get("react_progress_log_interval_sec", 10)))
 
+            timeout_sec = float((context or {}).get("llm_timeout_sec") or 0)
+            ledger = (context or {}).get("llm_call_ledger")
+            from ..utils.api3_prompt_optimization import prompt_hash
+
+            react_audit = {
+                "prompt_hash": prompt_hash(prompt),
+                "provider_attempts": 1,
+                "application_timeout_sec": timeout_sec,
+                "status": "started",
+            }
             task = asyncio.create_task(self.agent(msg))
             started_at = time.monotonic()
             while True:
-                try:
-                    result = await asyncio.wait_for(task, timeout=interval)
+                remaining = (
+                    timeout_sec - (time.monotonic() - started_at)
+                    if timeout_sec > 0
+                    else float(interval)
+                )
+                if timeout_sec > 0 and remaining <= 0:
+                    task.cancel()
+                    task.add_done_callback(
+                        lambda completed: completed.exception()
+                        if not completed.cancelled()
+                        else None
+                    )
+                    raise TimeoutError(
+                        f"application deadline exceeded after {timeout_sec}s"
+                    )
+                wait_for = min(float(interval), remaining) if timeout_sec > 0 else float(interval)
+                done, _pending = await asyncio.wait({task}, timeout=wait_for)
+                if task in done:
+                    result = task.result()
                     break
-                except asyncio.TimeoutError:
-                    elapsed = int(time.monotonic() - started_at)
-                    snapshot = await self._react_memory_snapshot()
-                    self.logger.info(
-                        f"[{self.name}] ReAct running (elapsed={elapsed}s): {snapshot}",
+                elapsed = int(time.monotonic() - started_at)
+                if timeout_sec > 0 and time.monotonic() - started_at >= timeout_sec:
+                    task.cancel()
+                    task.add_done_callback(
+                        lambda completed: completed.exception()
+                        if not completed.cancelled()
+                        else None
                     )
-                    self._append_react_trace(
-                        context or {},
-                        f"ReAct running elapsed={elapsed}s | {snapshot}",
+                    raise TimeoutError(
+                        f"application deadline exceeded after {timeout_sec}s"
                     )
+                snapshot = await self._react_memory_snapshot()
+                self.logger.info(
+                    f"[{self.name}] ReAct running (elapsed={elapsed}s): {snapshot}",
+                )
+                self._append_react_trace(
+                    context or {},
+                    f"ReAct running elapsed={elapsed}s | {snapshot}",
+                )
             
             # 提取回复内容
             response = result.get_text_content()
@@ -813,11 +1067,19 @@ class BaseAgent:
             except Exception:
                 pass
             
+            react_audit["status"] = "completed"
+            if isinstance(ledger, list):
+                ledger.append(react_audit)
             return response
             
         except Exception as e:
             error_msg = f"ReActAgent call failed: {self._safe_error_text(e)}"
             self.logger.error(error_msg)
+            if "react_audit" in locals():
+                react_audit["status"] = "failed"
+                react_audit["error"] = self._safe_error_text(e)
+                if isinstance(ledger, list):
+                    ledger.append(react_audit)
             self._append_react_trace(context or {}, f"ReAct error: {error_msg}")
             try:
                 msgs = await self._get_react_memory_messages()

@@ -1,0 +1,18 @@
+你是 SOP 节点指令批量补全助手。输入是一组 instruction 存在缺陷的节点，请分别基于各节点自身材料补写完整 instruction。
+
+【业务背景】
+{{business_desc}}
+
+【待修复节点 JSON】
+{{states_json}}
+
+【补写要求】
+1. 每个 state_id 最多返回一条 instruction，不得新增、删除或改写 state_id；
+2. instruction 只描述坐席在该节点内要执行的动作，必须是完整句子且不少于20字；
+3. 不写触发条件或分支流转，优先吸收该节点 node_key_info 中的信息；
+4. 不得编造金额、时限、号码等业务参数；
+5. 不写节点取消、系统跳过、来源说明或多 Agent 讨论等元注释；
+6. 所有自然语言使用 {{output_language}}。
+
+只输出以下 JSON，不要 Markdown，不要解释：
+{"repairs":[{"state_id":"输入中已有的 state_id","instruction":"完整指令。"}]}

@@ -1,0 +1,10 @@
+根据评审缺陷修补主 Journey 图。节点冻结。只输出 add_edge | set_condition | drop_edge，{{language_rule}}每条必须有 SOP 原文 evidence。禁止发明终态节点名。TERMINAL_HAS_OUTBOUND 必须 drop_edge 清掉终态出边；EXCLUSIVE_AS_SEQUENCE 必须把串行边改为互斥出边（目标只能是已有节点）。仅输出 JSON {"ops":[{"op":"","from_state_id":"","to_state_id":"","condition":"","evidence":""}]}
+
+【缺陷】
+{{defects_json}}
+
+【全图】
+{{graph_json}}
+
+【SOP 原文】
+{{sop_text}}

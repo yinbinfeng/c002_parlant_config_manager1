@@ -38,14 +38,9 @@ def _infer_industry_and_scenario(
     ]
     corpus = " ".join(text_parts).lower()
 
-    industry_rules = [
-        ("insurance", ["保险", "续保", "保单", "理赔", "退保", "premium", "policy", "insurance"]),
-        ("medical", ["医疗", "问诊", "挂号", "处方", "医院", "doctor", "patient", "clinic"]),
-        ("airline", ["机票", "航班", "改签", "退票", "值机", "flight", "airline", "boarding"]),
-        ("ecommerce", ["电商", "下单", "售后", "退货", "物流", "order", "refund", "shopping"]),
-        ("banking", ["银行", "贷款", "信用卡", "征信", "转账", "bank", "loan", "credit"]),
-        ("debt_collection", ["催收", "欠款", "逾期", "还款", "collection", "overdue", "debt"]),
-    ]
+    from ..utils.domain_lexicon import industry_infer_rules
+
+    industry_rules = industry_infer_rules()
     scenario_rules = [
         ("retention", ["挽留", "续保", "流失", "retention", "churn"]),
         ("outbound_call", ["外呼", "电话营销", "回访", "outbound", "cold call"]),
@@ -80,152 +75,61 @@ def _infer_industry_and_scenario(
 def _build_user_profiles_fallback(business_desc: str) -> Dict[str, Any]:
     """Fallback生成基础用户画像。
     
-    根据业务场景生成更全面的用户分群和画像。
+    只使用当前业务描述中的词作为场景锚点，避免在兜底路径注入固定行业模板。
     """
     logger.warning("【FALLBACK】Step4使用fallback生成用户画像")
     
-    scene_hint = "业务咨询"
-    m = re.search(r"(保险|医疗|电商|客服|预约|理赔|投诉|退货|改签|营销|挽留)", business_desc or "")
-    if m:
-        scene_hint = m.group(1)
-    
-    is_insurance = "保险" in business_desc or "insurance" in business_desc.lower()
-    is_retention = "挽留" in business_desc or "续保" in business_desc or "retention" in business_desc.lower()
-    is_outbound = "外呼" in business_desc or "outbound" in business_desc.lower()
-    
-    if is_insurance and (is_retention or is_outbound):
-        return {
-            "agent_id": "insurance_outbound_agent_001",
-            "remark": f"Step4 fallback用户画像（{scene_hint}场景），用于分支适配与个性化服务策略",
-            "fallback_source": "template_fill_mode",
-            "fallback_warning": "此用户画像由fallback模板生成，已根据业务特点定制基础分群",
-            "user_segments": [
-                {
-                    "segment_id": "high_churn_risk",
-                    "segment_name": "高流失风险用户",
-                    "description": "出现明显拒绝/挂断倾向，需要快速合规挽留与简洁沟通",
-                    "definition": {"tags": ["high_churn_risk"], "metadata_rules": {}},
-                    "behavior_patterns": ["不耐烦", "对推销敏感", "倾向快速结束通话"],
-                    "preferred_journeys": [],
-                    "special_guidelines": [],
-                    "custom_variables": {"patience_required": "high", "detail_level": "low"},
-                },
-                {
-                    "segment_id": "needs_clarification",
-                    "segment_name": "需求未明确用户",
-                    "description": "对保险需求与顾虑点不清晰，需要结构化澄清后再推进",
-                    "definition": {"tags": ["needs_clarification"], "metadata_rules": {}},
-                    "behavior_patterns": ["问题多", "需要解释", "对条款敏感"],
-                    "preferred_journeys": [],
-                    "special_guidelines": [],
-                    "custom_variables": {"detail_level": "medium"},
-                },
-                {
-                    "segment_id": "value_seeker",
-                    "segment_name": "价值导向用户",
-                    "description": "愿意听取方案但关注价值与可信度，需要明确利益点与合规披露",
-                    "definition": {"tags": ["value_seeker"], "metadata_rules": {}},
-                    "behavior_patterns": ["会比较方案", "关注保障范围", "在意可信度与口碑"],
-                    "preferred_journeys": [],
-                    "special_guidelines": [],
-                    "custom_variables": {"detail_level": "high"},
-                },
-                {
-                    "segment_id": "ready_to_proceed",
-                    "segment_name": "意向明确用户",
-                    "description": "已有明确投保意向或续保意愿，需要快速推进流程",
-                    "definition": {"tags": ["ready_to_proceed"], "metadata_rules": {}},
-                    "behavior_patterns": ["主动询问", "确认细节", "准备签约"],
-                    "preferred_journeys": [],
-                    "special_guidelines": [],
-                    "custom_variables": {"detail_level": "high", "urgency": "high"},
-                },
-            ],
-            "personas": [
-                {
-                    "persona_id": "persona_001",
-                    "persona_name": "时间紧张的上班族",
-                    "segment_id": "high_churn_risk",
-                    "demographics": "25-40 岁，上班族",
-                    "goals": "尽快结束通话、不被打扰",
-                    "pain_points": "对冗长推销反感、担心信息泄露",
-                    "behavior_patterns": ["打断", "拒绝", "挂断倾向"],
-                    "typical_dialogues": ["我现在很忙", "不用了谢谢", "别再打了"],
-                    "parlant_mapping": {"tags": ["high_churn_risk"], "variables": [], "journeys": [], "guidelines": []},
-                },
-                {
-                    "persona_id": "persona_002",
-                    "persona_name": "谨慎比较的家庭责任人",
-                    "segment_id": "value_seeker",
-                    "demographics": "30-55 岁，家庭责任人",
-                    "goals": "了解保障与费用，做出稳妥选择",
-                    "pain_points": "担心误导、担心条款陷阱",
-                    "behavior_patterns": ["反复确认", "询问条款与例外", "要求书面材料"],
-                    "typical_dialogues": ["能把条款发我看吗？", "不赔的情况有哪些？", "有没有官方资料？"],
-                    "parlant_mapping": {"tags": ["value_seeker"], "variables": [], "journeys": [], "guidelines": []},
-                },
-                {
-                    "persona_id": "persona_003",
-                    "persona_name": "需求模糊的新客户",
-                    "segment_id": "needs_clarification",
-                    "demographics": "20-35 岁，首次接触保险",
-                    "goals": "了解保险能解决什么问题",
-                    "pain_points": "不懂专业术语、不知道问什么",
-                    "behavior_patterns": ["沉默", "简单回应", "需要引导提问"],
-                    "typical_dialogues": ["我不太懂保险", "你们有什么产品？", "能简单说说吗？"],
-                    "parlant_mapping": {"tags": ["needs_clarification"], "variables": [], "journeys": [], "guidelines": []},
-                },
-            ],
-        }
-    
+    raw_desc = str(business_desc or "").strip()
+    scene_hint = raw_desc[:24] if raw_desc else "当前业务"
+
     return {
         "agent_id": "fallback_agent_001",
         "remark": f"Step4 fallback用户画像（{scene_hint}场景），用于分支适配与个性化服务策略",
         "fallback_source": "template_fill_mode",
-        "fallback_warning": "此用户画像由fallback模板生成，已根据业务特点定制基础分群",
+        "fallback_warning": "此用户画像由中性fallback模板生成，仅使用当前业务描述作为场景锚点",
         "user_segments": [
             {
-                "segment_id": "high_churn_risk",
-                "segment_name": "高流失风险用户",
-                "description": f"出现明显拒绝/退出倾向，需要快速响应与简洁沟通",
-                "definition": {"tags": ["high_churn_risk"], "metadata_rules": {}},
-                "behavior_patterns": ["不耐烦", "倾向快速结束"],
+                "segment_id": "time_sensitive_user",
+                "segment_name": "时间敏感用户",
+                "description": f"希望快速完成{scene_hint}相关事项，需要简洁确认和明确下一步",
+                "definition": {"tags": ["time_sensitive_user"], "metadata_rules": {"response_preference": "brief"}},
+                "behavior_patterns": ["催促处理", "要求简短说明", "希望直接进入下一步"],
                 "preferred_journeys": [],
                 "special_guidelines": [],
-                "custom_variables": {"patience_required": "high"},
+                "custom_variables": {"detail_level": "low", "pace_preference": "fast"},
             },
             {
                 "segment_id": "needs_clarification",
                 "segment_name": "需求未明确用户",
                 "description": f"对{scene_hint}需求不清晰，需要结构化澄清",
-                "definition": {"tags": ["needs_clarification"], "metadata_rules": {}},
-                "behavior_patterns": ["问题多", "需要解释"],
+                "definition": {"tags": ["needs_clarification"], "metadata_rules": {"intent_confidence": "low"}},
+                "behavior_patterns": ["描述模糊", "无法确认办理目标", "需要解释选项差异"],
                 "preferred_journeys": [],
                 "special_guidelines": [],
-                "custom_variables": {"detail_level": "medium"},
+                "custom_variables": {"detail_level": "medium", "needs_guided_questions": True},
             },
             {
                 "segment_id": "value_seeker",
                 "segment_name": "价值导向用户",
-                "description": f"关注价值与可信度，需要明确利益点",
-                "definition": {"tags": ["value_seeker"], "metadata_rules": {}},
-                "behavior_patterns": ["比较方案", "关注细节"],
+                "description": f"关注{scene_hint}的规则、成本、限制或可信度，需要透明说明",
+                "definition": {"tags": ["value_seeker"], "metadata_rules": {"asks_for_rationale": True}},
+                "behavior_patterns": ["比较不同方案", "关注条件限制", "要求解释依据"],
                 "preferred_journeys": [],
                 "special_guidelines": [],
-                "custom_variables": {"detail_level": "high"},
+                "custom_variables": {"detail_level": "high", "needs_evidence": True},
             },
         ],
         "personas": [
             {
                 "persona_id": "persona_001",
                 "persona_name": "时间紧张用户",
-                "segment_id": "high_churn_risk",
+                "segment_id": "time_sensitive_user",
                 "demographics": "忙碌的用户群体",
-                "goals": "尽快解决问题",
+                "goals": f"尽快完成{scene_hint}相关事项",
                 "pain_points": "对冗长流程反感",
-                "behavior_patterns": ["打断", "拒绝"],
-                "typical_dialogues": ["我现在很忙", "不用了谢谢"],
-                "parlant_mapping": {"tags": ["high_churn_risk"], "variables": [], "journeys": [], "guidelines": []},
+                "behavior_patterns": ["催促", "只接受关键说明"],
+                "typical_dialogues": ["我现在时间不多", "请直接告诉我下一步"],
+                "parlant_mapping": {"tags": ["time_sensitive_user"], "variables": [], "journeys": [], "guidelines": []},
             },
             {
                 "persona_id": "persona_002",
@@ -235,11 +139,67 @@ def _build_user_profiles_fallback(business_desc: str) -> Dict[str, Any]:
                 "goals": "了解完整信息后做决定",
                 "pain_points": "担心信息不透明",
                 "behavior_patterns": ["反复确认", "询问细节"],
-                "typical_dialogues": ["能详细说说吗？", "有没有书面材料？"],
+                "typical_dialogues": ["能详细说明依据吗？", "有没有官方说明或后续凭证？"],
                 "parlant_mapping": {"tags": ["value_seeker"], "variables": [], "journeys": [], "guidelines": []},
             },
         ],
     }
+
+
+def _explicit_industry_label(context: Dict[str, Any], inferred_industry: str) -> str:
+    raw = str(context.get("industry") or "").strip()
+    if raw and raw not in {"通用", "generic", "Generic"}:
+        return raw
+    desc = f"{context.get('business_desc', '')} {context.get('business_scenario', '')}"
+    if "银行" in desc or "开户" in desc or "账户" in desc:
+        return "银行"
+    return str(inferred_industry or "generic")
+
+
+def _sanitize_user_profiles_for_business(user_profiles: Dict[str, Any], *, context: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(user_profiles, dict):
+        return user_profiles
+    out = json.loads(json.dumps(user_profiles, ensure_ascii=False))
+    source_text = " ".join(
+        str(x or "")
+        for x in (
+            context.get("industry"),
+            context.get("industry_desc"),
+            context.get("use_case"),
+            context.get("use_case_desc"),
+            context.get("business_desc"),
+            context.get("business_scenario"),
+        )
+    )
+    source_low = source_text.lower()
+    replacements = {
+        "insurance行业属性": "银行开户场景属性",
+        "insurance行业": "银行业",
+        "insurance": "banking",
+    }
+    # These words are allowed only when present in the actual request. They are
+    # output filters, not generation templates.
+    from ..utils.domain_lexicon import contamination_terms
+
+    active_forbidden = [term for term in contamination_terms() if term not in source_text]
+
+    def clean_value(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: clean_value(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [clean_value(v) for v in value]
+        if not isinstance(value, str):
+            return value
+        s = value
+        for old, new in replacements.items():
+            if old.lower() not in source_low:
+                s = s.replace(old, new)
+        for term in active_forbidden:
+            if term in s:
+                s = s.replace(term, "当前业务")
+        return s
+
+    return clean_value(out)
 
 
 async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> Dict[str, Any]:
@@ -287,6 +247,7 @@ async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> 
     )
     inferred_industry = industry_scenario_hints.get("inferred_industry", "generic")
     inferred_scenarios = industry_scenario_hints.get("inferred_scenarios", []) or []
+    effective_industry = _explicit_industry_label(context, str(inferred_industry))
     scenario_hint_text = "、".join(str(x) for x in inferred_scenarios[:3]) or "通用交互场景"
 
     # Deep Research（用于画像设计的依据；mock 模式下仍会返回 mock 报告文本）
@@ -302,7 +263,7 @@ async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> 
             q = (
                 "你是用户画像研究员。请围绕该业务场景产出“可落地分群+persona”研究资料，"
                 "重点包括：分群维度、行为信号、可判定标签、常见异议/痛点、合规边界。"
-                f" 行业={inferred_industry}；场景={scenario_hint_text}；业务描述={business_desc_for_query}"
+                f" 行业={effective_industry}；场景={scenario_hint_text}；业务描述={business_desc_for_query}"
             )
             report = await deep_research_tool.search(
                 q,
@@ -327,70 +288,10 @@ async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> 
 
     # Mock 模式：生成最小可用的画像配置，避免模型不稳定导致产物为空
     if mock_mode:
-        logger.warning("【FALLBACK】Step4 mock_mode使用预定义用户画像模板")
-        agent_id = "insurance_outbound_agent_001"
-        payload = {
-            "agent_id": agent_id,
-            "remark": "外呼营销挽留场景用户画像（MOCK），用于分支适配与个性化服务策略",
-            "fallback_source": "mock_mode_template",
-            "fallback_warning": "此用户画像由mock模式生成，未根据业务特点定制",
-            "user_segments": [
-                {
-                    "segment_id": "high_churn_risk",
-                    "segment_name": "高流失风险用户",
-                    "description": "出现明显拒绝/挂断倾向，需要快速合规挽留与简洁沟通",
-                    "definition": {"tags": ["high_churn_risk"], "metadata_rules": {}},
-                    "behavior_patterns": ["不耐烦", "对推销敏感", "倾向快速结束通话"],
-                    "preferred_journeys": [],
-                    "special_guidelines": [],
-                    "custom_variables": {"patience_required": "high", "detail_level": "low"},
-                },
-                {
-                    "segment_id": "needs_clarification",
-                    "segment_name": "需求未明确用户",
-                    "description": "对保险需求与顾虑点不清晰，需要结构化澄清后再推进",
-                    "definition": {"tags": ["needs_clarification"], "metadata_rules": {}},
-                    "behavior_patterns": ["问题多", "需要解释", "对条款敏感"],
-                    "preferred_journeys": [],
-                    "special_guidelines": [],
-                    "custom_variables": {"detail_level": "medium"},
-                },
-                {
-                    "segment_id": "value_seeker",
-                    "segment_name": "价值导向用户",
-                    "description": "愿意听取方案但关注价值与可信度，需要明确利益点与合规披露",
-                    "definition": {"tags": ["value_seeker"], "metadata_rules": {}},
-                    "behavior_patterns": ["会比较方案", "关注保障范围", "在意可信度与口碑"],
-                    "preferred_journeys": [],
-                    "special_guidelines": [],
-                    "custom_variables": {"detail_level": "high"},
-                },
-            ],
-            "personas": [
-                {
-                    "persona_id": "persona_001",
-                    "persona_name": "时间紧张的上班族",
-                    "segment_id": "high_churn_risk",
-                    "demographics": "25-40 岁，上班族",
-                    "goals": "尽快结束通话、不被打扰",
-                    "pain_points": "对冗长推销反感、担心信息泄露",
-                    "behavior_patterns": ["打断", "拒绝", "挂断倾向"],
-                    "typical_dialogues": ["我现在很忙", "不用了谢谢", "别再打了"],
-                    "parlant_mapping": {"tags": ["high_churn_risk"], "variables": [], "journeys": [], "guidelines": []},
-                },
-                {
-                    "persona_id": "persona_002",
-                    "persona_name": "谨慎比较的家庭责任人",
-                    "segment_id": "value_seeker",
-                    "demographics": "30-55 岁，家庭责任人",
-                    "goals": "了解保障与费用，做出稳妥选择",
-                    "pain_points": "担心误导、担心条款陷阱",
-                    "behavior_patterns": ["反复确认", "询问条款与例外", "要求书面材料"],
-                    "typical_dialogues": ["能把条款发我看吗？", "不赔的情况有哪些？", "有没有官方资料？"],
-                    "parlant_mapping": {"tags": ["value_seeker"], "variables": [], "journeys": [], "guidelines": []},
-                },
-            ],
-        }
+        logger.warning("【FALLBACK】Step4 mock_mode使用中性用户画像模板")
+        payload = _build_user_profiles_fallback(context.get("business_desc", ""))
+        payload["fallback_source"] = "mock_mode_neutral_template"
+        payload["fallback_warning"] = "此用户画像由mock模式中性模板生成，仅使用当前业务描述作为场景锚点"
 
         profiles_file = output_dir / "agent_user_profiles.json"
         profiles_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -407,7 +308,7 @@ async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> 
         "business_scenario": context.get("business_scenario", "") or "",
         "structured_requirements": context.get("structured_requirements", {}),
         "core_goal": context.get("core_goal", context.get("business_desc", "")[:200]),
-        "industry": context.get("industry", "通用") if str(context.get("industry", "通用")) != "通用" else inferred_industry,
+        "industry": effective_industry,
         "global_objective": context.get("global_objective", ""),
         "main_sop_backbone": context.get("main_sop_backbone", {}),
         "mock_mode": context.get("mock_mode", True),
@@ -439,6 +340,7 @@ async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> 
         logger.warning("Step4用户画像生成失败，使用fallback模板")
         user_profiles = _build_user_profiles_fallback(context.get("business_desc", ""))
         fallback_used = True
+    user_profiles = _sanitize_user_profiles_for_business(user_profiles, context=context)
     
     if fallback_used:
         logger.warning("【FALLBACK】Step4用户画像使用了fallback模板")
@@ -462,16 +364,20 @@ async def step4_user_profiles_handler(context: Dict[str, Any], orchestrator) -> 
         task="对 Step4 用户画像产物做合规与结构校验，一票否决不合格产物",
         context=compliance_ctx,
     )
-    if isinstance(compliance_res, dict) and compliance_res.get("passed") is False:
-        raise ValueError(
-            f"Step4 compliance check failed: {((compliance_res.get('compliance_report') or {}).get('issues') or [])[:5]}"
-        )
+    from ..utils.compliance_gate import enforce_compliance_gate, sys_cfg_from_context
+
+    enforce_compliance_gate(
+        compliance_res if isinstance(compliance_res, dict) else None,
+        stage="step4_user_profiles",
+        sys_cfg=sys_cfg_from_context(context, orchestrator),
+        context=context,
+    )
 
     return {
         "user_profiles": user_profiles,
         "output_files": [
             str(profiles_file),
-            *(((compliance_res or {}).get("output_files")) if isinstance(compliance_res, dict) else []),
+            *(((compliance_res or {}).get("output_files") or []) if isinstance(compliance_res, dict) else []),
         ],
         "metadata": {
             "segments_count": len((user_profiles or {}).get("user_segments", []) or []),

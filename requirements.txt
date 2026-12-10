@@ -10,7 +10,7 @@ openai==2.8.0
 mcp==1.21.1
 
 # 搜索服务
-tavily-python==0.3.0
+tavily-python==0.7.23
 
 # 配置解析
 pyyaml==6.0.3
@@ -36,3 +36,6 @@ structlog==23.3.0
 
 # 中文节点名 slug 化（用于 journey 目录命名对齐）
 pypinyin==0.55.0
+
+fastapi==0.136.0
+uvicorn[standard]==0.45.0
