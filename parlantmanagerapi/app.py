@@ -206,6 +206,11 @@ async def sop_confirm(request: SopConfirmRequest) -> SopConfirmResponse:
 async def question_confirm(request: QuestionConfirmRequest) -> QuestionConfirmResponse:
     _log_api_request("question-confirm", request.model_dump())
     try:
+        if (request.debugOutputDir or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="debugOutputDir is no longer accepted; artifacts use a server-managed directory",
+            )
         if request.confirmedVariables is not None or request.confirmedInputDigest is not None:
             raise HTTPException(
                 status_code=422,
@@ -239,7 +244,6 @@ async def question_confirm(request: QuestionConfirmRequest) -> QuestionConfirmRe
             questions=questions_payload,
             task_id=request.taskId,
             persist_artifacts=bool(request.persistArtifacts),
-            debug_output_dir=(request.debugOutputDir or "").strip(),
             industry=request.industry,
             industry_desc=request.industryDesc,
             use_case=request.useCase,
