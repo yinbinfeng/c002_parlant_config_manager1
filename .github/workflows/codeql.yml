@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   verify-persistence:
-    name: Verify artifact path safety
+    name: Verify security regressions
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -32,7 +32,7 @@ jobs:
           python-version: '3.11'
 
       - name: Run security regression tests
-        run: python -m unittest tests.test_codeql_persistence -v
+        run: python -m unittest tests.test_codeql_persistence tests.test_file_service_path_safety tests.test_api_error_redaction -v
 
   analyze:
     name: Analyze Python
